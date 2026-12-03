@@ -16,8 +16,8 @@ from pathlib import Path
 
 import pytest
 
-from protean import loop, state
-from protean.dry import ScriptedRunner, make_workspace
+from protean import beat, state
+from protean.dry import REPO, ScriptedRunner, make_workspace
 from protean.graph import console, gate, questions
 from protean.graph.budget import Caps
 from protean.state import HOLD, PLAN, RUNTIME, Held, Predicate, Root, Task, Unit, load, save, set_current
@@ -103,7 +103,7 @@ def test_a_weakening_reader_at_its_cap_is_asked_once_more_under_twice_the_cap_an
             seen.append((stdin, [(c.id, c.outcome, c.booked) for c in load(root, TASK_ID).calls]))
         return scripted(argv, stdin, cwd, timeout)
 
-    loop.run_tick(task, Caps(), root, runner)
+    beat.run_tick(task, Caps(), root, runner)
     assert _caps(scripted) == ["1.50", "3.00"] and seen[0][0] == seen[1][0]  # the same brief, twice the cap
     assert seen[0][1][-1] == ("c2", "pending", False)  # recorded before it launched
     assert seen[1][1][-2:] == [("c2", "error", True), ("c3", "pending", False)]  # booked before the re-ask launched
@@ -133,7 +133,7 @@ def test_a_weakening_reader_at_its_cap_twice_holds_the_attempt_until_the_operato
     readers = [CAPPED, CAPPED_WIDE] + ([CAPPED_WIDE, NOT_WEAKENED] if answer == "yes" else [])
     workers = [W_TOUCH] + ([] if answer == "yes" else [W_UNTOUCHED])
     runner = ScriptedRunner([REST], workers, readers)
-    loop.run_tick(task, caps, root, runner)
+    beat.run_tick(task, caps, root, runner)
 
     # (b) the recorded save: the question opened with the booking, the attempt neither graded nor rejected
     saved = load(root, TASK_ID)
@@ -154,15 +154,15 @@ def test_a_weakening_reader_at_its_cap_twice_holds_the_attempt_until_the_operato
     assert _caps(runner) == ["1.50", "3.00"]
 
     # neither `resume` nor `extend` alone releases it, and no further paid call starts
-    task = loop.resume(root, caps, runner, unattended=0.0, notify=None)
+    task = beat.resume(root, caps, runner, unattended=0.0, notify=None)
     assert task.terminal == "interrupted" and [q.id for q in state.open_questions(task)] == [held.id]
-    loop.offline_op(root, caps, "extend", {"usd": 5.0})
-    task = loop.resume(root, caps, runner, unattended=0.0, notify=None)
+    beat.offline_op(root, caps, "extend", {"usd": 5.0})
+    task = beat.resume(root, caps, runner, unattended=0.0, notify=None)
     assert [q.id for q in state.open_questions(task)] == [held.id] and len(runner.calls) == 3
     assert (task.units[1].status, task.units[1].attempts) == ("pending", 1)
 
-    loop.offline_op(root, caps, "answer", {"id": held.id, "text": answer})
-    task = loop.resume(root, caps, runner, unattended=0.0, notify=None)
+    beat.offline_op(root, caps, "answer", {"id": held.id, "text": answer})
+    task = beat.resume(root, caps, runner, unattended=0.0, notify=None)
     if answer == "yes":  # (c) once more under the wider cap; a cap hit there opens the question again
         assert _caps(runner) == ["1.50", "3.00", "3.00"] and load(root, TASK_ID).questions[0].disposition == "reasked"
         (again,) = state.open_questions(task)
@@ -170,8 +170,8 @@ def test_a_weakening_reader_at_its_cap_twice_holds_the_attempt_until_the_operato
         assert again.context["reader_cap"]["cost_usd"] == pytest.approx(7.60) and "$7.60" in again.text
         assert (task.units[1].status, task.units[1].attempts) == ("pending", 1)
         assert [e.get("retry_of") for e in _events(root, "call") if e["id"] == "c4"] == ["c3"]
-        loop.offline_op(root, caps, "answer", {"id": again.id, "text": "yes"})
-        task = loop.resume(root, caps, runner, unattended=0.0, notify=None)
+        beat.offline_op(root, caps, "answer", {"id": again.id, "text": "yes"})
+        task = beat.resume(root, caps, runner, unattended=0.0, notify=None)
         assert _caps(runner) == ["1.50", "3.00", "3.00", "3.00"]
         u2 = task.units[1]
         assert (u2.status, u2.attempts, u2.integrated) == ("passed", 1, True)  # the verdict graded the attempt
@@ -199,30 +199,41 @@ def test_a_weakening_reader_at_its_cap_twice_holds_the_attempt_until_the_operato
     assert _seats(runner) == ["worker", "reader", "reader", "worker", "director"]
 
 
-def test_the_tick_whose_release_node_acts_on_the_answer_records_save_as_the_last_node_it_walked(
+def test_the_beat_whose_release_step_acts_on_the_answer_records_close_as_the_last_phase_it_walked(
     guarded: tuple[Root, Task], monkeypatch: pytest.MonkeyPatch
 ):
-    """The release node acts on the answered check and runs save's act inside it; the tick is counted, and its `fired`
-    walk ends on save, as every counted tick's does."""
+    """The release step acts on the answered check and runs save's act inside it; the beat is counted, and its `fired`
+    walk ends on close, save's phase, as every counted beat's does."""
     root, task = guarded
     caps = Caps(reader_max_usd=12.0)
     runner = ScriptedRunner([REST], [W_TOUCH], [CAPPED, CAPPED_WIDE])
-    loop.run_tick(task, caps, root, runner)
+    beat.run_tick(task, caps, root, runner)
     (held,) = state.open_questions(task)
     console.apply(task, caps, "answer", {"id": held.id, "text": "no"}, False)
-    loop._settle(task, caps, root, lambda _: None)
+    beat._settle(task, caps, root, lambda _: None)
     visited: list[str] = []
     acts = {name: (lambda tick, name=name, act=act: visited.append(name) or act(tick))
-            for name, act in loop.ACTS.items()}
-    monkeypatch.setattr(loop, "ACTS", acts)
+            for name, act in beat.ACTS.items()}
+    monkeypatch.setattr(beat, "ACTS", acts)
     counted = task.tick
-    loop.run_tick(task, caps, root, runner)
+    beat.run_tick(task, caps, root, runner)
     assert task.tick == counted + 1 and visited == ["repair", "block", "budget", "release"]  # save ran inside release
     (verdict,) = _events(root, "verdict")
     assert (verdict["unit"], verdict["passed"], verdict["weakening"]["reason"]) == ("u-2", False, "cap_hit")
     fired = _events(root, "fired")[-1]
-    walked = ["repair", "block", "budget", "release", "save"]
+    walked = ["open", "close"]
     assert task.fired.walked == fired["walked"] == load(root, TASK_ID).fired.walked == walked
+
+
+def test_the_docs_name_the_beat_that_release_ends_after_save_and_its_walk():
+    """The beat above runs save inside release, and close's block and the describer do not run in it: the exception
+    to "nothing after it runs" is written, with its `walked`, in `docs/console-api.md` § The beat and
+    `architecture.md`."""
+    api = (REPO / "docs" / "console-api.md").read_text(encoding="utf-8")
+    section = api.split("\n## The beat\n", 1)[1].split("\n## ", 1)[0]
+    for text in (section, (REPO / "architecture.md").read_text(encoding="utf-8")):
+        (line,) = [line for line in text.splitlines() if '`["open", "close"]`' in line]
+        assert "`reader_cap`" in line and "describer" in line
 
 
 # --- (e) branch admission: the same re-ask, and a held plan instead of a refused one ---
@@ -252,7 +263,7 @@ def test_an_admission_reader_at_its_cap_twice_holds_the_plan_and_the_answer_re_a
     root, task = released
     caps, silent = Caps(), lambda _: None
     runner = ScriptedRunner([REST], [W_RENAME], [CAPPED, CAPPED_WIDE] + ([YES] if answer == "yes" else []))
-    loop.run_tick(task, caps, root, runner)
+    beat.run_tick(task, caps, root, runner)
     assert [q.id for q in state.open_questions(load(root, TASK_ID))] == ["q1"]  # saved
     (held,) = state.open_questions(task)
     info = held.context["reader_cap"]
@@ -263,8 +274,8 @@ def test_an_admission_reader_at_its_cap_twice_holds_the_plan_and_the_answer_re_a
     assert _seats(runner) == ["reader", "reader"] and _caps(runner) == ["1.50", "3.00"]  # never back to the thinker
 
     console.apply(task, caps, "answer", {"id": held.id, "text": answer}, True)
-    loop._settle(task, caps, root, silent)
-    loop.run_tick(task, caps, root, runner)
+    beat._settle(task, caps, root, silent)
+    beat.run_tick(task, caps, root, runner)
     if answer == "yes":
         assert _caps(runner) == ["1.50", "3.00", "2.44"] and [u.id for u in task.units] == ["u-1", "u-2"]  # $7 − $4.56
         (admitted,) = _events(root, "branch_admitted")
@@ -287,7 +298,7 @@ def test_the_admission_re_ask_is_clipped_by_the_reader_s_budget_and_no_room_for_
     allowance (the session's $25 is untouched here)."""
     root, task = released
     u2 = task.held.units[0]
-    from protean.state import Call  # noqa: PLC0415 — the reader has spent $4.00 of its $7.00 already
+    from protean.state import Call  # the reader has spent $4.00 of its $7.00 already
     task.calls.append(Call(id="c1", seat="reader", attempt=1, cap_usd=3.0, outcome="ok", charge_usd=4.0, booked=True))
     runner = ScriptedRunner([], [], [CAPPED, YES, CAPPED])
     admission = gate.admit(task, [u2], Caps(), root, runner)

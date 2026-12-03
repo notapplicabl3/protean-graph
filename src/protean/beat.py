@@ -1,35 +1,45 @@
-"""The loop: the ring, a walker over the node registry (`graph/graph.py`). Each tick asks the thinker for one move,
-runs one runnable unit, or runs one explore; only the grader passes a unit.
+"""The beat (short for heartbeat): the ring, a walker over the node registry (`graph/graph.py`). Each beat asks the thinker for one move,
+runs one attempt of a runnable unit, or runs one explore; only the grader passes a unit.
 
-A tick is a walk: the entries in every tick (repair, block, budget, release, pick, hold, block again, save), the tick's
-firing and the nodes it brings, in the one order the registry's edges allow (`_walk`); each node's act (`ACTS`) may
-end the tick, and then nothing after it runs, save included. `pick` draws the tick's firing from the queue, one worker
-firing per tick (the runnable unit, else the queued explore), or with neither the runtime fires the thinker
-(`director`). The thinker's move fires one node (`Move.fire`): a `task` or an `explore` fires the worker, which waits
-in the queue for a later tick; an `ask` or `ideas` fires the console and a `rest` fires rest, both in the thinker's
-own tick, after it, with what they bring (memory's line after a rest). A worker unit brings the grader, the gate and the
-ref move, entries of the one tick that share its pass (`Tick`). The tick's firing set and the order it walked are the
-record's `fired` and one `fired` log event per tick.
+A beat runs the registry's four phases in order (`graph.BEAT`, `_walk`): `open` (repair, block, budget, release),
+`schedule` (triage, pick, hold), `step` (the beat's fired nodes, along their edges) and `close` (block, the
+describer, save). Each step's act and each node's act (`ACTS`) may end the beat, and then nothing after it runs, save
+included. Triage fires the thinker when a trigger holds (`TRIAGE`; since the thinker's last acted call: a worker's
+question opened, a unit failed for good or blocked, an explore that ended, the operator's think or the answer to the
+thinker's question); else pick draws the beat's firing from the queue, one worker firing per beat (a replied unit
+first, then the runnable unit, else the queued explore), or with neither the runtime fires the thinker. The thinker's
+move fires one thing (`Move.fire`): a `task`, an `explore` or a `reply` fires the worker, which waits in the queue for a
+later beat; an `ask` or `ideas` raises the console interrupt and a `rest` the rest interrupt, both handled inside the
+thinker's node in its own beat (a rest writes memory's line). A worker unit brings the grader and the gate, nodes of
+the one beat that share its pass (`Tick`). A `connect` move, or a `reply` to a question of the open order, fires the
+connectors node (`graph/connectors.py`): one short exchange per beat with the service of the order's connector, while
+the order runs outside the session between beats; its events land on the record between two beats (`_settle`), and
+with nothing to send the session waits for them (`_hold`) and never parks on that wait; an order whose connector is
+not on parks the session on a question before any wait (`_strand`). The beat's firing set, its triggers and the
+phases and nodes it walked are the record's `fired` and one `fired` log event per beat.
 
 The thinker is the director seat in its thinking-session role (`graph/director.py`): one call, one move plus `state`.
 `ideas` and `rest` leave the session awaiting a thought (a hold at the tick boundary, like a question, until a console
 `think` lands); `ask` is the seat's question; `task` adds units exactly as a plan did; `explore` is one worker call in its own
-clone on `explore/<session>/<n>`, never graded, retried or integrated. Every accepted move rewrites the record's
-`standing` and `open`; a reply whose standing is unchanged is not acted on (returned once, then the runtime asks).
+clone on `explore/<session>/<n>`, never graded, retried or integrated; `reply` answers a worker's open question, and the
+unit's next attempt carries it. Every accepted move rewrites the record's `standing` and `open`; a reply whose standing
+is unchanged is not acted on (returned once, then the runtime asks).
 
 A delivered attempt is graded only when the worker's own closing line is `exit_code: 0`; a nonzero or
 missing line makes the attempt ungradeable before any predicate is read. Zero permits grading, never
-substitutes for it.
+substitutes for it. A closing line `question: <one line>` is the worker's question exit: nothing is graded, no attempt
+is spent, the branch is kept for the next attempt, and the question waits on the unit for the thinker's `reply`; a unit
+takes at most `worker.QUESTIONS` of them, and the next one is a failed attempt.
 
 A pass is two writes: the unit is saved `passed` with its candidate commit, then `task/<task>` moves to
 that commit and the unit is saved integrated. A tick or resume first finishes any pass cut between them.
 
-While a task is driven, its console serves (`graph/console.py`). Between ticks, at the boundary, the loop acts on
+While a task is driven, its console serves (`graph/console.py`). Between ticks, at the boundary, the beat acts on
 what the console landed in state and holds while a question is open, the task is paused, a ceiling stopped it, or,
-in `hold` mode, a `task` move's plan, a retry or an explore waits for `approve` (a `think` meanwhile returns it to the
-thinker; the accepted-ref move and the thinker's own call are never held), or the session awaits a thought. A hold is
-a wait, never a tick. Unattended, a hold other than a pause parks after the timeout and `protean resume` continues.
-Runtime questions are the floating node's (`graph/questions.py`).
+in `hold` mode, a `task` move's plan, a retry (or an attempt after a reply) or an explore waits for `approve` (a
+`think` meanwhile returns it to the thinker; the accepted-ref move and the thinker's own call are never held), or
+the session awaits a thought. A hold is a wait, never a tick. Unattended, a hold other than a pause parks after the
+timeout and `protean resume` continues. Runtime questions are the floating node's (`graph/questions.py`).
 
 The session's dollar ceiling is its allowance (`budget.allowance`):
 `max_usd`, plus every `extend`, plus `accrual_usd` for every `accrual_seconds` of active work. Active work is the wall
@@ -60,20 +70,55 @@ import re
 import shutil
 import time
 import uuid
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
-from dataclasses import asdict, dataclass, field
-from datetime import datetime, timezone
+from dataclasses import asdict, dataclass, field, replace
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 from protean import state
-from protean.graph import budget, console, director, gate, grade, graph, memory, questions, worker
+from protean.graph import (
+    budget,
+    connectors,
+    console,
+    describer,
+    director,
+    gate,
+    grade,
+    graph,
+    memory,
+    questions,
+    worker,
+)
+from protean.graph import files as store
 from protean.graph.budget import Caps
 from protean.graph.console import Console, Notify
-from protean.runner import Charge, Runner, floor_reason
-from protean.state import (AUTO, DIRECTOR, EXPLORE, HOLD, MODES, MOVE_KINDS, PLAN, RETRY, RUNTIME, Call, Fired, Firing,
-                           Held, Move, Question, Root, Task, Unit)
+from protean.operator import load_operator
+from protean.runner import Charge, Runner, charged_cap, floor_reason
+from protean.state import (
+    AUTO,
+    DIRECTOR,
+    EXPLORE,
+    HOLD,
+    MODES,
+    MOVE_KINDS,
+    ORDER,
+    PLAN,
+    RETRY,
+    RUNTIME,
+    Asked,
+    Call,
+    Fired,
+    Firing,
+    Held,
+    Move,
+    Question,
+    Root,
+    Seen,
+    Task,
+    Unit,
+)
 
 Echo = Callable[[str], None]
 NOTE_LIMIT = 200
@@ -103,6 +148,8 @@ def _deliver(task: Task, question: Question) -> dict[str, Any]:
     question is answered in its next message's `answer` (`director.last_answer`), once, never again as a note, and its
     `ask` move records it; a runtime answer goes to the runtime-questions node (`questions.consume`), which acts on it,
     and never reaches the thinker."""
+    if question.asker == RUNTIME and question.reason == "order_stopped":
+        return connectors.consume(task, question)
     if question.asker == RUNTIME:
         return questions.consume(question)
     question.disposition = "delivered"
@@ -148,17 +195,21 @@ def _charger(task: Task, root: Root, seat: str, caps: Caps) -> Charge:
     return charge
 
 
-def _thinker_step(tick: Tick) -> str:
-    """One thinker call. Branch admission is decided once, by the mode the call starts in: from `auto` a decoded
-    `task` move's branches pass the gate inside the call's retry loop (this tick), the registry's gate node handed to
-    the call as its admit hook (its `within` edge, `graph.nested`); from `hold` they pass it when the held plan is
-    released. A mode switch during the call neither skips the reader nor pays it twice. A move whose firing runs now (a
-    `console` or `rest` firing: not `queued`) extends this tick with that firing, whose node accepts the move
-    (`_accept_fired`); a worker firing is accepted here and waits in the queue for a later tick. The tick's line, or ""
-    when the firing's node finishes it."""
+def _thinker_step(tick: Tick) -> bool:
+    """The thinker node: one thinker call. Branch admission is decided once, by the mode the call starts in: from
+    `auto` a decoded `task` move's branches pass the gate inside the call's retry loop (this beat), the registry's gate
+    node handed to the call as its admit hook (its `within` edge, `graph.nested`); from `hold` they pass it when the held
+    plan is released. A mode switch during the call neither skips the reader nor pays it twice. What the call was shown
+    becomes the record's `seen`, which triage compares the record with (`_seen`), but only when the beat acts on its
+    reply (a move, or no progress): a call that reached its cap, left no receipt, was invalid twice or was stopped
+    leaves `seen` as it was, so its triggers still hold. The move is acted on (`_apply`): a
+    worker firing (a `task`, an `explore` or a `reply`) waits in the queue for a later beat; an interrupt (`console`:
+    an ask opens the thinker's question, an ideas move proposes its options; `rest`: the session waits for a thought)
+    is recorded as this beat's firing and handled here, and a rest's memory line follows its acceptance (`_remember`,
+    the store `graph.INTERRUPTS` names). The beat's line is the move's."""
     task, caps, root, runner = tick.task, tick.caps, tick.root, tick.runner
     said: list[str] = []
-    admitted = task.mode == AUTO and graph.nested("gate", "director")
+    admitted = task.mode == AUTO and graph.nested("gate", "thinker")
     waited: list[bool] = []
 
     def admit(units: list[Unit], spent: float) -> list[str]:
@@ -168,6 +219,7 @@ def _thinker_step(tick: Tick) -> str:
         waited.append(admission.waits)
         return admission.refused
 
+    shown = _seen(task)
     reply = director.next_move(task, caps, root, runner, _charger(task, root, "director", caps),
                                admit if admitted else None)
     if any(waited):  # a reader call left no receipt: the plan is held unadmitted, its release asks the reader again
@@ -175,30 +227,36 @@ def _thinker_step(tick: Tick) -> str:
     task.cost_usd += reply.cost_usd
     booked = budget.mark_booked(task)
     task.director_session = reply.session_id or task.director_session
+    if reply.kind in MOVE_KINDS or reply.kind == "no_progress":  # a reply the beat acts on: its call saw the record
+        task.seen = shown if reply.thoughts is None else replace(shown, thoughts=reply.thoughts)
     _book(task, root, booked, caps)
     state.append_log(root, task.id, {"event": "director", "reply": reply.kind, "cost_usd": reply.cost_usd,
                                      "session_id": reply.session_id, "raw": reply.raw[-2000:]})
     tail = f" (${reply.cost_usd:.2f})" + "".join(f"; {s}" for s in said)
-    if reply.kind in MOVE_KINDS and not graph.node(reply.move.fire[0]).queued:
-        tick.accepting = (reply, admitted, tail)
-        task.fired.fire.append(Firing(reply.move.fire[0], move=_move_id(task)))
-        return ""
-    return f"thinker {_apply(reply, task, caps, root, admitted=admitted)}" + tail
+    raised = reply.move.fire[0] if reply.kind in MOVE_KINDS and reply.move.fire[0] in graph.INTERRUPTS else None
+    if raised is not None:
+        task.fired.fire.append(Firing(raised, move=_move_id(task)))
+    tick.line = f"thinker {_apply(reply, task, caps, root, admitted=admitted)}" + tail
+    if raised is not None and "memory" in graph.INTERRUPTS[raised]:
+        _remember(task, root)
+    return False
+
+
+def _seen(task: Task) -> Seen:
+    """What a thinker call is shown that triage compares the record with: the thoughts so far, the thinker's own
+    answered question (`director.last_answer`), the units failed or blocked, the explores that ended, the open
+    worker questions (`state.question_id`) and the order that ended (`state.order_ended`)."""
+    answer = director.last_answer(task)
+    ended = state.order_ended(task)
+    return Seen(thoughts=len(task.thoughts), answer=answer["id"] if answer is not None else None,
+                units=[u.id for u in task.units if u.status in ("failed", "blocked")],
+                explores=[m.id for m in task.moves if state.ended_explore(m)],
+                questions=[state.question_id(u) for u in _asking(task)], orders=[ended] if ended else [])
 
 
 def _move_id(task: Task) -> str:
     """The id the session's next move takes."""
     return f"m{len(task.moves) + 1}"
-
-
-def _accept_fired(tick: Tick) -> bool:
-    """The node of this tick's console or rest firing accepts the thinker's move (`_accept`): an ask opens its
-    question, an ideas move proposes its options, a rest leaves the session waiting for a thought. The move's line
-    finishes the tick's."""
-    reply, admitted, tail = tick.accepting
-    said = _accept(reply.move, reply.cost_usd, tick.task, tick.root, admitted=admitted, seen=reply.thoughts)
-    tick.line = f"thinker {said}{tail}"
-    return False
 
 
 def _apply(reply: director.Reply, task: Task, caps: Caps, root: Root, *, admitted: bool) -> str:
@@ -218,7 +276,7 @@ def _apply(reply: director.Reply, task: Task, caps: Caps, root: Root, *, admitte
         return questions.invalid_plan(root, task, reply.question or "The thinker returned no move.")
     if reply.unchanged:
         return _no_progress(task, root, reply.move)
-    return _accept(reply.move, reply.cost_usd, task, root, admitted=admitted, seen=reply.thoughts)
+    return _accept(reply.move, reply.cost_usd, task, root, admitted=admitted, seen=reply.thoughts, caps=caps)
 
 
 def _no_progress(task: Task, root: Root, reply: director.MoveReply) -> str:
@@ -239,6 +297,11 @@ def _move_line(reply: director.MoveReply) -> str:
         text = "ideas " + ", ".join(idea.id for idea in reply.ideas)
     elif reply.kind == "task":
         text = "task " + ", ".join(unit.id for unit in reply.units)
+    elif reply.kind == "reply":
+        text = f"reply {reply.order_question or reply.unit}: {reply.answer}"
+    elif reply.kind == "connect":  # an order in one line: its first text, as its connector decoded it
+        said = next((v for v in (reply.charter or {}).values() if isinstance(v, str) and v.strip()), "")
+        text = f"connect {reply.to} cancel" if reply.cancel else f"connect {reply.to} order: {said}"
     else:
         text = {"explore": reply.brief, "ask": reply.question, "rest": "rest"}[reply.kind]
     text = " ".join(text.split())
@@ -246,16 +309,20 @@ def _move_line(reply: director.MoveReply) -> str:
 
 
 def _accept(reply: director.MoveReply, cost: float, task: Task, root: Root, *, admitted: bool,
-            seen: int | None = None) -> str:
+            seen: int | None = None, caps: Caps | None = None) -> str:
     """Record one move, with its firing set (`fire`), and act on it; its `state` rewrites the record's `standing` and
     `open` (the brain alone writes `moves`). `ideas` and `rest` leave the session awaiting a thought, unless a think
     landed during the call (more thoughts than the `seen` its message carried): the next call carries it. `ask` opens
     the thinker's question; a `task` move's units start pending, or its plan waits for `approve` in `hold` (and for its
     admission when it branches and its call did not admit it: the call started in `hold`); an `explore` is queued for
-    the next tick, held for `approve` in `hold`. Saved, then logged: the kind's own event, then `thought`, the record's
-    change. The thinker node calls it for a worker firing, which is queued; the console and rest nodes call it for
-    theirs, in the same tick (`_accept_fired`); a rest's memory line is the memory node's, after it (`_remember`)."""
-    move = Move(id=_move_id(task), kind=reply.kind, line=_move_line(reply), cost_usd=cost, fire=list(reply.fire))
+    the next beat, held for `approve` in `hold`; a `reply` answers its unit's open question, and the unit's next
+    attempt runs in a later beat; a `connect` order is held for `approve` in either mode, a `connect` cancel and a
+    `reply` to a question of the order are exchanges the connectors node sends in a later beat
+    (`graph/connectors.py`).
+    Saved, then logged: the kind's own event, then `thought`, the record's change. The
+    thinker node calls it for every move (`_apply`); a rest's memory line follows it there (`_remember`)."""
+    move = Move(id=_move_id(task), kind=reply.kind, line=_move_line(reply), cost_usd=cost, fire=list(reply.fire),
+                standing=reply.standing)
     task.moves.append(move)
     task.standing, task.open = reply.standing, list(reply.open)
     events: list[dict[str, Any]] = []
@@ -271,6 +338,29 @@ def _accept(reply: director.MoveReply, cost: float, task: Task, root: Root, *, a
     elif reply.kind == "ask":
         said = questions.ask(root, task, DIRECTOR, "question", reply.question)
         move.question, move.outcome = task.questions[-1].id, "asked"
+    elif reply.kind == "reply" and reply.order_question:
+        connectors.replied(task, reply.order_question, reply.answer, reply.why, move.id)
+        move.question, move.answer, move.outcome = reply.order_question, reply.answer, "replied"
+        events.append({"event": "reply", "move": move.id, "unit": None, "question": reply.order_question,
+                       "answer": reply.answer, "why": reply.why})
+        said = f"replied to the order's question {reply.order_question}"
+    elif reply.kind == "connect" and reply.cancel:
+        move.connector = reply.to
+        said, move.outcome = connectors.ask_cancel(task, move), "queued"
+    elif reply.kind == "connect":  # an order's one unit enters the session at its approve, as a plan's units do
+        unit = reply.units[0].id if reply.units else ""
+        task.order = connectors.new_order(task, move.id, reply.to, reply.charter, caps or Caps(), unit)
+        move.connector, move.outcome, move.unit = reply.to, "held", unit or None
+        events.append({"event": "order", "stage": "held", "connector": reply.to, "move": move.id, "order": None,
+                       **({"unit": unit} if unit else {})})
+        said = _hold_for_approve(task, connectors.held(task, reply.units), root)
+    elif reply.kind == "reply":
+        unit = next(u for u in task.units if u.id == reply.unit)
+        asked = state.open_question(unit)
+        asked.reply, asked.move = reply.answer, move.id
+        move.unit, move.answer, move.outcome = unit.id, reply.answer, "replied"
+        events.append({"event": "reply", "move": move.id, "unit": unit.id, "answer": reply.answer})
+        said = f"replied to {unit.id}'s question"
     elif reply.kind == "explore":
         move.brief, move.outcome = reply.brief, "pending"
         if task.mode == HOLD:
@@ -299,8 +389,9 @@ def _accept(reply: director.MoveReply, cost: float, task: Task, root: Root, *, a
 
 
 def _remember(task: Task, root: Root) -> None:
-    """The memory node after a rest: the brain's long-term memory of the project gains one line for the record as the
-    rest left it, and its `memory` event follows the rest's (none for a scratch session)."""
+    """The memory store after a rest interrupt: the brain's long-term memory of the project gains one line for the
+    record as the rest left it, and its `memory` event follows the rest's (none for a scratch session). A park writes
+    its own line outside any beat (`_park`, `_mark_stopped`)."""
     with state.LOCK:
         remembered = memory.logged(root, task, "rest")
         if remembered is not None:
@@ -347,18 +438,19 @@ def _release_plan(task: Task, caps: Caps, root: Root, runner: Runner, echo: Echo
 
 
 def _mark(task: Task, move_id: str | None, outcome: str) -> None:
-    """Set what became of the move a held progression came from. A plan returned or refused never entered the
-    session, so its move keeps its line and points at no unit and no branch (a later unit may reuse the ids)."""
+    """Set what became of the move a held progression came from. A plan or an order's unit returned or refused never
+    entered the session, so its move keeps its line and points at no unit and no branch (a later unit may reuse the
+    ids)."""
     for move in task.moves:
         if move.id == move_id:
             move.outcome = outcome
             if outcome in ("returned", "refused"):
-                move.units, move.branch = [], None
+                move.units, move.branch, move.unit = [], None, None
 
 
 def _awaits_approve(task: Task) -> bool:
-    """Something is held in `hold` mode and `approve` has not released it."""
-    return task.held is not None and not task.held.approved and task.mode == HOLD
+    """Something is held in `hold` mode, or an order in either mode, and `approve` has not released it."""
+    return task.held is not None and not task.held.approved and (task.mode == HOLD or task.held.kind == ORDER)
 
 
 def _release(task: Task, root: Root, echo: Echo) -> bool:
@@ -374,6 +466,8 @@ def _release(task: Task, root: Root, echo: Echo) -> bool:
             if held.kind == PLAN:
                 task.units.extend(held.units)
                 _mark(task, held.move, "added")
+            elif held.kind == ORDER:  # saved pending with its nonce before any request leaves; its unit enters
+                connectors.approved(task, held)
             task.held = None
             event = {"event": "approved", **console.held_event(held), "by": "approve" if held.approved else "mode"}
         state.save(root, task)
@@ -386,8 +480,9 @@ def _release(task: Task, root: Root, echo: Echo) -> bool:
 
 
 def _retry_admitted(task: Task, unit: Unit, root: Root, echo: Echo) -> bool:
-    """In `hold`, a unit's retry (attempt 2 or later) waits for `approve`: the first time it is picked it is held,
-    and the tick ends without a call. True when it may run now: approved, or the task is in `auto`."""
+    """In `hold`, a unit's retry (attempt 2 or later) or its attempt after a reply (whatever its number) waits for
+    `approve`, held as a retry: the first time it is picked it is held, and the tick ends without a call. True when it
+    may run now: approved, or the task is in `auto`."""
     held, attempt = task.held, unit.attempts + 1
     if held is not None and held.kind == RETRY and held.unit == unit.id and held.attempt == attempt:
         if held.approved or task.mode == AUTO:
@@ -430,6 +525,13 @@ def _returned(task: Task, held: Held) -> dict[str, Any]:
         _mark(task, held.move, "returned")
         note = (f"The operator added a thought while your explore ({held.move}) waited for their approval: it was returned with "
                 "their thoughts and did not run. Move again under the thoughts.")
+    elif held.kind == ORDER:
+        _mark(task, held.move, "returned")
+        if task.order is not None and task.order.move == held.move:
+            task.order.stage = "dropped"
+        note = (f"The operator added a thought while your order to {held.connector or 'a connector'} ({held.move}) "
+                "waited for their approval: it was returned with their thoughts and was not sent. Move again under "
+                "the thoughts.")
     else:
         for unit in task.units:
             if unit.id == held.unit and unit.status == "pending":
@@ -479,7 +581,7 @@ def _rechecks(task: Task, clone: Path, root: Root,
 def _integrate(task: Task, unit: Unit, root: Root) -> bool:
     """The second write of a pass: move `task/<task>` from the accepted tip to the unit's candidate, then
     record it. `update-ref` checks the old value; a ref already at the candidate is only recorded. A ref
-    moved anywhere else outside the loop holds the task on a runtime question (once) and returns False."""
+    moved anywhere else outside the beat holds the task on a runtime question (once) and returns False."""
     workspace, ref = Path(task.workspace), worker.accepted_ref(task)
     try:
         found = worker.git(["rev-parse", "--verify", "--quiet", ref], workspace).strip()
@@ -501,8 +603,8 @@ def _integrate(task: Task, unit: Unit, root: Root) -> bool:
 
 def _repair(task: Task, root: Root) -> bool:
     """Finish every pass a kill cut between its two writes; the unit's worker never runs again. Write once the memory
-    line of a rest whose memory node a kill cut off, and log its `memory` event (`memory.owed`; the memory node stays
-    the line's writer, this is the net under it). False when a tip moved outside the loop leaves a pass unfinished."""
+    line of a rest whose memory store a kill cut off, and log its `memory` event (`memory.owed`; the thinker node stays
+    the line's writer, this is the net under it). False when a tip moved outside the beat leaves a pass unfinished."""
     with state.LOCK:
         remembered = memory.owed(root, task)
         if remembered is not None:
@@ -549,20 +651,39 @@ def _earlier_verdict(root: Root, task: Task, unit: Unit) -> dict[str, Any] | Non
 
 def _work(tick: Tick) -> None:
     """The worker on the picked unit: one attempt in its clone, its spend booked on the session and on the task move
-    the unit came from. What the pass's later nodes need (the result, the accepted tip it branched from) stays in the
-    tick."""
+    the unit came from. An attempt after a reply carries every answered question (`worker.answers`) and starts on the
+    branch the asking attempt left (`keep`). An attempt that ends on the question exit, within `worker.QUESTIONS`,
+    spends no attempt: the question opens on the unit (`Asked`) in the save that books the call, and its
+    `worker_question` event follows; nothing is graded (`Tick.question`), and the clone goes. What the pass's later
+    nodes need (the result, the accepted tip it branched from) stays in the beat. When other work integrated while the
+    question waited, the kept branch no longer extends the accepted tip: the attempt starts at the tip, and its message
+    says that the earlier branch was not kept (`worker.keeps`)."""
     task, unit, caps, root = tick.task, tick.unit, tick.caps, tick.root
+    keep = state.replied(unit) is not None
+    kept = not keep or worker.keeps(task, unit)  # other work may have integrated while the question waited
     unit.attempts += 1
-    findings = worker.findings(task, unit, _earlier_verdict(root, task, unit))
+    findings = worker.findings(task, unit, _earlier_verdict(root, task, unit)) + worker.answers(unit, kept=kept)
     res = worker.run_unit(task, unit, budget.call_caps(task, caps), root, tick.runner,
-                          _charger(task, root, "worker", caps), findings=findings)
+                          _charger(task, root, "worker", caps), findings=findings, keep=keep)
     tick.tip = task.accepted  # the tip the unit branched from: nothing integrates between its clone and its grade
     task.cost_usd += res.cost_usd
     for move in task.moves:  # the task move the unit came from carries its workers' spend
         if move.kind == "task" and unit.id in move.units:
             move.cost_usd += res.cost_usd
+    if res.question is not None and len(unit.asked) < worker.QUESTIONS:
+        unit.attempts -= 1  # the question exit spends no attempt
+        unit.asked.append(Asked(res.question, unit.attempts + 1))
+        unit.branch, unit.summary = res.branch, f"{res.summary} [question: {res.question}]"
+        tick.question = res.question
+        shutil.rmtree(res.clone, ignore_errors=True)
     _book(task, root, budget.mark_booked(task), caps)
     tick.res = res
+    if tick.question is not None:
+        state.append_log(root, task.id, {"event": "worker_question", "unit": unit.id, "attempt": unit.attempts + 1,
+                                         "question": res.question, "cost_usd": res.cost_usd, "branch": res.branch,
+                                         "commit": res.candidate or None})
+        tick.line = (f"{unit.id} attempt {unit.attempts + 1}: a question for the thinker, no attempt spent "
+                     f"(${res.cost_usd:.2f})")
 
 
 def _conclude(task: Task, unit: Unit, res: worker.WorkerResult, caps: Caps, root: Root, verdict: grade.Verdict,
@@ -573,7 +694,7 @@ def _conclude(task: Task, unit: Unit, res: worker.WorkerResult, caps: Caps, root
     passed = verdict.passed and not broke and not (weakening is not None and weakening.rejects)
     if passed:
         unit.status, unit.candidate = "passed", res.candidate
-    elif unit.attempts >= caps.max_attempts_per_unit:
+    elif unit.attempts >= connectors.max_attempts(task, unit, caps):  # an order's unit has one
         unit.status = "failed"
     misses = [f"{pid} {verdict.notes[pid]}"[:NOTE_LIMIT] for pid in verdict.failed_ids + verdict.ungradeable_ids]
     misses += [f"broke {key}: {note}"[:NOTE_LIMIT] for key, note in broke.items()]
@@ -600,6 +721,7 @@ def _conclude(task: Task, unit: Unit, res: worker.WorkerResult, caps: Caps, root
         event["to_director"] = (f"{unit.id} broke accepted work and was not accepted (attempt {unit.attempts}): "
                                 + "; ".join(misses))
     state.append_log(root, task.id, event)
+    connectors.concluded(task, unit, root)  # an order with a unit ends with its unit's verdict, in this save
     state.save(root, task)
     if passed:
         _integrate(task, unit, root)
@@ -729,13 +851,12 @@ def ceiling(task: Task, caps: Caps) -> str | None:
 
 @dataclass
 class Tick:
-    """What one tick's nodes share: the tick's arguments and when it started (`clock`); the unit `pick` drew or, with
-    none, the explore it drew (both None: the thinker's turn); the thinker move whose console or rest firing runs in
-    this tick (`accepting`: the reply, whether its call admitted its branches, the line's tail); the pass that worker
-    → grader → gate → ref share (the worker's result, the accepted tip it branched from, the verdict, the broken
-    retained predicates, the re-checks, the excused parents, the grading clone until the gate removes it, the weakening
-    check); the line the tick echoes; and `adds`, the nodes the runtime fired into the tick beyond its firings (the
-    thinker)."""
+    """What one beat's steps and nodes share: the beat's arguments and when it started (`clock`); the unit `pick` drew
+    or, with none, the explore it drew (both None: the thinker's turn); the pass that worker → grader → gate share
+    (the worker's result, the accepted tip it branched from, the verdict, the broken retained predicates, the
+    re-checks, the excused parents, the grading clone until the gate removes it, the weakening check); `question`, the
+    worker's question when its attempt ended on the question exit (then nothing is graded); the line the beat echoes;
+    and `adds`, the nodes the runtime fired into the beat beyond its firings (the thinker)."""
 
     task: Task
     caps: Caps
@@ -747,7 +868,6 @@ class Tick:
     line: str = ""
     started: float = 0.0
     adds: list[str] = field(default_factory=list)
-    accepting: tuple[director.Reply, bool, str] | None = None
     res: worker.WorkerResult | None = None
     tip: str | None = None
     graded: bool = False
@@ -757,6 +877,10 @@ class Tick:
     excused: dict[str, list[str]] = field(default_factory=dict)
     clone: Path | None = None
     weakening: gate.Weakening | None = None
+    question: str | None = None
+    excluded_seconds: float = 0.0  # wall time this beat spent in the describer's call: it accrues no allowance
+    clients: dict[str, Any] | None = None  # the client of each connector that is on, by name
+    order_due: str | None = None  # the exchange that pick drew for the connectors node (`connectors.due`)
 
 
 def _repair_step(tick: Tick) -> bool:
@@ -764,13 +888,13 @@ def _repair_step(tick: Tick) -> bool:
     session is terminal, a question is open, something waits for `approve` or the session awaits a thought."""
     task = tick.task
     return (not _repair(task, tick.root) or task.terminal is not None or bool(state.open_questions(task))
-            or _awaits_approve(task) or task.awaiting_thought)
+            or _awaits_approve(task) or (task.awaiting_thought and connectors.due(task) is None))
 
 
 def _release_step(tick: Tick) -> bool:
-    """A weakening check the operator answered on `reader_cap` is acted on first, and the tick ends there with its
-    line, saved and counted inside this node (`_answered_weakening`, then save's act, which the tick's `walked`
-    records as `save`, as the walker records every node it runs). A held plan that `approve` (or
+    """A weakening check the operator answered on `reader_cap` is acted on first, and the beat ends there with its
+    line, saved and counted inside this step (`_answered_weakening`, then save's act, which the beat's `walked`
+    records as `close`, the phase whose step it is). A held plan that `approve` (or
     `auto`) released passes the gate; admitted, its units enter the task. Its reader calls (booked in the gate's own
     save) may have reached the allowance or left it under the call floor, or left no receipt, or held it on
     `reader_cap`: then the tick ends before any further call, on the ceiling stop (budget's act, again) or on the
@@ -778,12 +902,14 @@ def _release_step(tick: Tick) -> bool:
     answered = questions.owed(tick.task, "weakening")
     if answered is not None:
         tick.line = _answered_weakening(tick.task, answered, tick.caps, tick.root, tick.runner)
-        tick.task.fired.walked.append("save")  # before its act, so its own save records it
+        tick.task.fired.walked.append("close")  # save is close's step: recorded before its act, so its save keeps it
         _save_step(tick)
         return True
     if tick.task.held is not None and tick.task.held.kind == PLAN:
         _release_plan(tick.task, tick.caps, tick.root, tick.runner, tick.echo)
         return _budget_step(tick) or bool(state.open_questions(tick.task))
+    if tick.task.held is not None and tick.task.held.kind == ORDER and tick.task.held.approved:
+        _release(tick.task, tick.root, tick.echo)  # only the operator's approve: `auto` never releases an order
     return False
 
 
@@ -804,40 +930,60 @@ def _budget_step(tick: Tick) -> bool:
     return bool(reason)
 
 
+def _triage_step(tick: Tick) -> bool:
+    """Whether the thinker runs now, by fixed rules with no model call: each trigger of the registry (`graph.TRIGGERS`)
+    in turn (`TRIAGE`). What holds is the beat's `fired.triggers`, and any one fires the thinker before the next
+    queued work."""
+    found = [f"{name} {what}" for name in graph.TRIGGERS for what in TRIAGE[name](tick.task)]
+    tick.task.fired.triggers = found
+    if found:
+        tick.adds.append("thinker")
+    return False
+
+
 def _pick_step(tick: Tick) -> bool:
-    """Draw the tick's firing from the queue, one worker firing per tick: the runnable unit (units already in the
-    session run first), else the queued explore. With neither, the runtime fires the thinker."""
+    """Draw the beat's firing from the queue, one worker firing per beat, unless triage fired the thinker: the unit
+    the scheduler gives (`state.pending_unit`: a replied unit first, its firing the reply's; then the runnable unit,
+    units already in the session first), else the queued explore. With neither, the runtime fires the thinker."""
     task = tick.task
+    if "thinker" in tick.adds:
+        return False
+    if connectors.in_flight(task):  # one order at a time, and no other work beside it
+        tick.order_due = connectors.due(task)
+        if tick.order_due is None:
+            return True  # nothing to exchange: the wait between two beats holds the session (`_hold`)
+        replied = tick.order_due.split(" ", 1)[1] if tick.order_due.startswith("answer ") else None
+        move = next((q.move for q in task.order.questions if q.id == replied), None) or task.order.move
+        task.fired.fire.append(Firing("connectors", move=move, unit=connectors.return_unit(task, tick.order_due)))
+        return False
     tick.unit = state.pending_unit(task)
     tick.explore = None if tick.unit is not None else next(
         (m for m in task.moves if m.kind == EXPLORE and m.outcome == "pending"), None)
     if tick.unit is not None:
-        move = next((m.id for m in task.moves if m.kind == "task" and tick.unit.id in m.units), None)
+        replied = state.replied(tick.unit)
+        move = replied.move if replied is not None else next(
+            (m.id for m in task.moves if m.kind == "task" and tick.unit.id in m.units), None)
         task.fired.fire.append(Firing("worker", move=move, unit=tick.unit.id))
     elif tick.explore is not None:
         task.fired.fire.append(Firing("worker", move=tick.explore.id))
     else:
-        tick.adds.append("director")
+        tick.adds.append("thinker")
     return False
 
 
 def _hold_step(tick: Tick) -> bool:
-    """A picked unit's retry, or the picked explore, runs once admitted; in `hold` it is held for `approve`, and the
-    tick ends without a call."""
+    """A picked unit's retry, its attempt after a reply (one more paid worker call, whatever its number), or the picked
+    explore, runs once admitted; in `hold` it is held for `approve`, and the tick ends without a call."""
     if tick.explore is not None:
         return not _explore_admitted(tick.task, tick.explore, tick.root, tick.echo)
     unit = tick.unit
-    return unit is not None and bool(unit.attempts) and not _retry_admitted(tick.task, unit, tick.root, tick.echo)
-
-
-def _director_step(tick: Tick) -> bool:
-    """Ask the thinker for its next move (`_thinker_step`)."""
-    tick.line = _thinker_step(tick)
-    return False
+    again = unit is not None and (bool(unit.attempts) or state.replied(unit) is not None)
+    return again and not _retry_admitted(tick.task, unit, tick.root, tick.echo)
 
 
 def _worker_step(tick: Tick) -> bool:
-    """Run the picked explore, or one attempt of the picked unit (its grader, gate and ref move follow it)."""
+    """Run the picked explore, or one attempt of the picked unit (its grader and gate follow it, unless the attempt
+    ended on the question exit)."""
     if tick.explore is not None:
         tick.line = _explore_step(tick.task, tick.explore, tick.caps, tick.root, tick.runner)
     else:
@@ -845,12 +991,36 @@ def _worker_step(tick: Tick) -> bool:
     return False
 
 
+def _connectors_step(tick: Tick) -> bool:
+    """The connectors node: the one exchange with the service of the order's connector that pick drew
+    (`connectors.step`); the beat's line. A firing that names a unit takes the return of the order's unit
+    (`connectors.take_unit`): the returned branch is the unit's candidate, which the grader and the gate then judge as
+    they judge a worker's attempt; with no candidate to hand them (the service did not answer), the firing grades
+    nothing and the return stays due."""
+    task = tick.task
+    client = (tick.clients or {}).get(task.order.connector) if task.order is not None else None
+    firing = next((f for f in task.fired.fire if f.node == "connectors"), None)
+    if firing is None or firing.unit is None:
+        tick.line = connectors.step(task, tick.caps, tick.root, client, tick.order_due, tick.echo)
+        return False
+    tick.line, taken = connectors.take_unit(task, tick.root, client, tick.echo)
+    if taken is None:
+        firing.unit = None  # it brings nothing now
+    else:
+        tick.unit, tick.res, tick.tip = taken
+    return False
+
+
 def _grader_step(tick: Tick) -> bool:
     """The attempt's free checks. Graded only when the worker's own closing line is `exit_code: 0` and its branch
-    carries a change; else ungradeable before any predicate is read (`_grade` for the rest)."""
+    carries a change; else ungradeable before any predicate is read (`_grade` for the rest). A question exit past the
+    unit's `worker.QUESTIONS` is such an attempt: it is rejected as a failed attempt."""
     res, unit = tick.res, tick.unit
     tick.graded = res.delivered and res.exit_code == 0
-    if tick.graded:
+    if res.question is not None:
+        tick.verdict = grade.ungradeable(unit, f"the worker asked a question past the {worker.QUESTIONS} a unit may "
+                                               f"ask, so the attempt counts as failed: {res.question}"[:NOTE_LIMIT])
+    elif tick.graded:
         tick.verdict, tick.broke, tick.rechecked, tick.excused, tick.clone = _grade(tick.task, unit, res, tick.root)
     elif res.delivered:
         reported = f"exit_code {res.exit_code}" if res.exit_code is not None else "no exit_code line"
@@ -862,49 +1032,101 @@ def _grader_step(tick: Tick) -> bool:
 
 def _gate_step(tick: Tick) -> bool:
     """The gate before integration: once every free check passed, the weakening check (`gate.weakening`: one reader
-    call when the candidate touched a protected path, none otherwise) in the grading clone, which it then removes."""
+    call when the candidate touched a protected path, none otherwise) in the grading clone, which it then removes;
+    then the verdict, and on a pass its two durable writes (`_conclude`). An attempt whose weakening check is held on
+    `reader_cap` stays undecided: its clone goes, nothing is written."""
     clone, tick.clone = tick.clone, None
-    if clone is None:
-        return False
     task, unit, res = tick.task, tick.unit, tick.res
-    try:
-        if tick.verdict.passed and not tick.broke:  # every free check passed: only now the paid one
-            tick.weakening = gate.weakening(
-                task, unit, clone, tick.tip, res.candidate, tick.excused, budget.call_caps(task, tick.caps), tick.root,
-                tick.runner, charge=_charger(task, tick.root, "reader", tick.caps),
-                attempt=_attempt_record(res, tick.verdict, tick.rechecked, tick.excused))
-    finally:
-        shutil.rmtree(clone, ignore_errors=True)
-    return False
-
-
-def _ref_step(tick: Tick) -> bool:
-    """The ref move: decide the attempt, and on a pass make its two durable writes (`_conclude`). An attempt whose
-    weakening check is held on `reader_cap` stays undecided: its clone goes, nothing is written."""
-    unit, res, weakening = tick.unit, tick.res, tick.weakening
+    if clone is not None:
+        try:
+            if tick.verdict.passed and not tick.broke:  # every free check passed: only now the paid one
+                tick.weakening = gate.weakening(
+                    task, unit, clone, tick.tip, res.candidate, tick.excused, budget.call_caps(task, tick.caps),
+                    tick.root, tick.runner, charge=_charger(task, tick.root, "reader", tick.caps),
+                    attempt=_attempt_record(res, tick.verdict, tick.rechecked, tick.excused))
+        finally:
+            shutil.rmtree(clone, ignore_errors=True)
+    weakening = tick.weakening
     if weakening is not None and weakening.result == gate.HELD:
         shutil.rmtree(res.clone, ignore_errors=True)
         tick.line = (f"{unit.id} attempt {unit.attempts}: held, the reader reached its cap twice (${res.cost_usd:.2f})"
                      + _reader_said(weakening))
         return False
-    tick.line = _conclude(tick.task, unit, res, tick.caps, tick.root, tick.verdict, tick.broke, tick.rechecked,
+    tick.line = _conclude(task, unit, res, tick.caps, tick.root, tick.verdict, tick.broke, tick.rechecked,
                           weakening, tick.graded)
     return False
 
 
-def _console_step(tick: Tick) -> bool:
-    """The thinker's console firing (an ask or an ideas move), accepted in its own tick (`_accept_fired`)."""
-    return _accept_fired(tick)
+def _walk_stamp(task: Task) -> dict[str, Any]:
+    """The `tick` and `walk` a describe event carries, as its tick's `launch`, `call` and `fired` do: the ticks counted
+    before this one, and this walk's id."""
+    walk = task.fired.walk if task.fired is not None else None
+    return {"tick": task.tick, **({"walk": walk} if walk is not None else {})}
 
 
-def _rest_step(tick: Tick) -> bool:
-    """The thinker's rest firing, accepted in its own tick (`_accept_fired`); memory's line follows it."""
-    return _accept_fired(tick)
+def _describe(tick: Tick) -> None:
+    """One describer call (`graph/describer.py`), on a record whose task moves already say what became of their units
+    (`_task_outcomes`, which save repeats). Under the call floor of what `describer_max_usd` has left, no call: a
+    `describe_skipped` event. Else the call's record is saved before the runner is invoked, its spend is booked on the
+    session (`_book`, as every seat's: a call that left no receipt is charged its cap and holds paid work on the
+    runtime's question), and a reply with the four blocks becomes the record's `delivered`, saved and then logged as
+    `described`; any other ending logs `describe_failed` with its reason and leaves `delivered` as it was. Each event
+    carries its tick's `tick` and `walk` (`_walk_stamp`); `delivered.tick` is the tick the summary completes, one more.
+    The call's wall time goes to `Tick.excluded_seconds`: it accrues no allowance. A call interrupted before it returns
+    is charged its cap through `_charger` before the interruption propagates."""
+    task, caps, root = tick.task, tick.caps, tick.root
+    _task_outcomes(task)
+    number = task.tick + 1  # the tick this summary completes: the count this tick's save writes
+    if floor_reason(task, caps, describer=True):
+        with state.LOCK:
+            state.append_log(root, task.id, {"event": "describe_skipped", **_walk_stamp(task), "reason": "budget"})
+        return
+    call = describer.argv(task, caps, root)
+    found = describer.extract(task)
+    stdin, cwd = describer.message(found), describer.seat_dir(root, task)
+    record = budget.open_call(task, "describer", 1, charged_cap(call), stdin)
+    started = clock()
+    try:
+        state.save(root, task)
+        res = tick.runner(call, stdin, cwd, caps.describer_wall_seconds)
+    except BaseException:
+        budget.resolve(record, charged_cap(call), interrupted=True)
+        _charger(task, root, "describer", caps)(charged_cap(call))
+        raise
+    finally:
+        tick.excluded_seconds += clock() - started
+    receipt, text, reason = describer.decode(res)
+    budget.resolve(record, charged_cap(call) if receipt is None else budget.cost_of(receipt), receipt,
+                   timed_out=res.timed_out)
+    budget.book(task, record)
+    _book(task, root, [record], caps)
+    cost = record.charge_usd or 0.0
+    if text is None:
+        with state.LOCK:
+            state.append_log(root, task.id, {"event": "describe_failed", **_walk_stamp(task), "reason": reason,
+                                             "cost_usd": cost})
+        return
+    total = budget.describer_usd(task)
+    created = datetime.now(UTC).isoformat(timespec="seconds")
+    with state.LOCK:
+        task.delivered = describer.summary(found, text, created, number, cost, total)
+        state.save(root, task)
+        state.append_log(root, task.id, {"event": "described", **_walk_stamp(task), "cost_usd": cost,
+                                         "total_usd": total, "cut": found.cut})
 
 
-def _memory_step(tick: Tick) -> bool:
-    """The memory line after a rest (`_remember`)."""
-    _remember(tick.task, tick.root)
+def _describe_step(tick: Tick) -> bool:
+    """What the session delivered, rewritten by the describer (`_describe`). It never ends the tick: any exception in
+    it but an interruption is logged as `describe_failed` (reason `error`, the exception's class, and what the node's
+    calls were charged), and the tick goes on to save."""
+    task, opened = tick.task, len(tick.task.calls)
+    try:
+        _describe(tick)
+    except Exception as exc:  # noqa: BLE001 - the node never costs the tick its other work; an interruption propagates
+        spent = sum(call.charge_usd or 0.0 for call in task.calls[opened:] if call.booked)
+        with state.LOCK:
+            state.append_log(tick.root, task.id, {"event": "describe_failed", **_walk_stamp(task), "reason": "error",
+                                                  "error": type(exc).__name__, "cost_usd": spent})
     return False
 
 
@@ -917,23 +1139,65 @@ def _task_outcomes(task: Task) -> None:
 
 
 def _save_step(tick: Tick) -> bool:
-    """Count the tick and its active time (what `clock` read since the tick started), save the
-    session, echo the tick's line."""
+    """Count the tick and its active time (what `clock` read since the tick started, less the describer's call: it
+    accrues nothing), save the session, echo the tick's line."""
     tick.task.tick += 1
-    tick.task.active_seconds += clock() - tick.started
+    tick.task.active_seconds += clock() - tick.started - tick.excluded_seconds
     _task_outcomes(tick.task)
     state.save(tick.root, tick.task)
     tick.echo(f"tick {tick.task.tick}: {tick.line}")
     return False
 
 
-# What each registry node does when the walker reaches it (`graph.NODES` declares the nodes and their edges; the reader
-# runs only inside the gate and the release, so it has no act of its own). An act returns True when the tick ends there.
+def _asking(task: Task) -> list[Unit]:
+    """Each pending unit whose worker's question is open."""
+    return [u for u in task.units if u.status == "pending" and state.open_question(u) is not None]
+
+
+def _open_question(task: Task) -> list[str]:
+    """Trigger `question`: each pending unit whose worker's open question the thinker's last call did not see (every
+    open one before that call's `seen`). It calls the thinker once for each question; the unit then waits for a
+    `reply`, and pick runs other queued work meanwhile (`state.pending_unit` skips it)."""
+    return [u.id for u in _asking(task) if task.seen is None or state.question_id(u) not in task.seen.questions]
+
+
+def _since(task: Task, status: str) -> list[str]:
+    """Each unit now `status` that the thinker's last call did not show so; none before that call's `seen`."""
+    return [] if task.seen is None else [u.id for u in task.units if u.status == status and u.id not in task.seen.units]
+
+
+def _explored(task: Task) -> list[str]:
+    """Trigger `explore`: each explore that ended since the thinker's last call."""
+    return [] if task.seen is None else [m.id for m in task.moves
+                                         if state.ended_explore(m) and m.id not in task.seen.explores]
+
+
+def _thought(task: Task) -> list[str]:
+    """Trigger `thought`: the number of the operator's latest thought when one landed since the thinker's last call."""
+    return [str(len(task.thoughts))] if task.seen is not None and len(task.thoughts) > task.seen.thoughts else []
+
+
+def _answered(task: Task) -> list[str]:
+    """Trigger `answer`: the thinker's own question when the operator's answer to it landed since its last call."""
+    answer = director.last_answer(task)
+    return [answer["id"]] if task.seen is not None and answer is not None and answer["id"] != task.seen.answer else []
+
+
+# Each trigger of the registry (`graph.TRIGGERS`) and its rule: what holds, by the id it names.
+TRIAGE: dict[str, Callable[[Task], list[str]]] = {
+    "question": _open_question, "failed": lambda task: _since(task, "failed"),
+    "blocked": lambda task: _since(task, "blocked"), "explore": _explored, "thought": _thought, "answer": _answered,
+    "order": connectors.triggered,
+}
+
+# What each step of a phase (`graph.BEAT`) and each node (`graph.NODES`) does when the walker reaches it; the reader is
+# a seat that the gate calls, so it has no act of its own. An act returns True when the beat ends there.
 ACTS: dict[str, Callable[[Tick], bool]] = {
     "repair": _repair_step, "block": _block_step, "budget": _budget_step, "release": _release_step,
-    "pick": _pick_step, "hold": _hold_step, "director": _director_step, "worker": _worker_step,
-    "grader": _grader_step, "gate": _gate_step, "ref": _ref_step, "console": _console_step, "rest": _rest_step,
-    "memory": _memory_step, "save": _save_step,
+    "triage": _triage_step, "pick": _pick_step, "hold": _hold_step,
+    "thinker": _thinker_step, "worker": _worker_step, "connectors": _connectors_step, "grader": _grader_step,
+    "gate": _gate_step,
+    "describer": _describe_step, "save": _save_step,
 }
 
 
@@ -958,37 +1222,52 @@ def _announced(runner: Runner, task: Task, root: Root) -> Runner:
     return run
 
 
-def _walk(tick: Tick) -> Iterator[str]:
-    """The registry's walk of one tick: the entries in every tick, the nodes the runtime fired into it (`Tick.adds`),
-    its firings and the nodes each brings, in the one order their edges allow (`graph.order`). Taken again after every
-    node, since a node can add to the tick (pick draws a firing, the thinker's move adds its console or rest firing);
-    an addition that would have to run before a node already walked is refused (`graph.Unordered`). Each entry walked
-    is appended to the tick's `walked` before it runs, so a save inside it records it."""
-    walked: list[str] = []
-    while True:
-        firings = tick.task.fired.fire
-        ids = set(graph.always()) | set(tick.adds) | {f.node for f in firings}
+def _fired(tick: Tick) -> set[str]:
+    """The nodes of the beat's step phase: the ones the runtime fired into it (`Tick.adds`), its node firings (an
+    interrupt is no node) and the nodes each brings, unless the worker's attempt ended on the question exit."""
+    firings = [f for f in tick.task.fired.fire if graph.node(f.node) is not None]
+    ids = set(tick.adds) | {f.node for f in firings}
+    if tick.question is None:
         ids |= {name for f in firings for name in graph.brought(f.node, f.unit)}
-        ordered = graph.order(ids)
-        if ordered[:len(walked)] != walked:
-            raise graph.Unordered(f"{', '.join(k for k in ordered if k not in walked)} entered the tick behind "
-                                  f"{walked[-1]}, which must follow it")
-        if len(ordered) == len(walked):
-            return
-        key = ordered[len(walked)]
-        walked.append(key)
-        name = graph.entries()[key].name
-        tick.task.fired.walked.append(name)
-        yield name
+    return ids
 
 
-def run_tick(task: Task, caps: Caps, root: Root, runner: Runner, echo: Echo = _silent) -> Task:
-    """One tick: the registry's walk (`_walk`), each node's act (`ACTS`) in turn, until one ends the tick. The tick's
-    firing set and the order walked are the record's `fired`, rewritten here, and one `fired` event once the walk
-    ends (none when an exception cuts it). Its active time is read from its start. Every model call the tick makes
-    logs its `launch` (`_announced`). Each walk gets its own `walk` id (`walk_id`), which its calls carry; `tick` stays
-    the ticks counted, so a walk cut before its save and the walk that runs that tick again differ only in `walk`."""
-    tick = Tick(task, caps, root, _announced(runner, task, root), echo, started=clock())
+def _walk(tick: Tick) -> Iterator[str]:
+    """The registry's walk of one beat: its phases in order (`graph.BEAT`); in each phase but the step phase its
+    steps in turn; in the step phase the beat's fired nodes (`_fired`) in the one order their edges allow
+    (`graph.order`), taken again after every node, since a node can add to the beat or cut what its firing brings (the
+    question exit); a node that would have to run before one already walked is refused (`graph.Unordered`). Each phase
+    but the step phase, and each node of the step phase, is appended to the beat's `walked` before it runs, so a save
+    inside it records it."""
+    for phase in graph.BEAT:
+        if phase.name != graph.STEP:
+            tick.task.fired.walked.append(phase.name)
+            yield from phase.steps
+            continue
+        walked: list[str] = []
+        while True:
+            ordered = graph.order(_fired(tick))
+            if ordered[:len(walked)] != walked:
+                raise graph.Unordered(f"{', '.join(k for k in ordered if k not in walked)} entered the beat behind "
+                                      f"{walked[-1]}, which must follow it")
+            if len(ordered) == len(walked):
+                break
+            key = ordered[len(walked)]
+            walked.append(key)
+            name = graph.entries()[key].name
+            tick.task.fired.walked.append(name)
+            yield name
+
+
+def run_tick(task: Task, caps: Caps, root: Root, runner: Runner, echo: Echo = _silent,
+             clients: dict[str, Any] | None = None) -> Task:
+    """One beat: the registry's walk (`_walk`), each step's or node's act (`ACTS`) in turn, until one ends the beat.
+    The beat's firing set, its triggers and what it walked are the record's `fired`, rewritten here, and one `fired`
+    event once the walk ends (none when an exception cuts it). Its active time is read from its start. Every model
+    call the beat makes logs its `launch` (`_announced`). Each walk gets its own `walk` id (`walk_id`), which its calls
+    carry; `tick` stays the beats counted, so a walk cut before its save and the walk that runs that beat again differ
+    only in `walk`. `clients` holds the client of each connector that is on."""
+    tick = Tick(task, caps, root, _announced(runner, task, root), echo, started=clock(), clients=clients)
     task.fired = Fired(tick=task.tick, walk=walk_id())
     try:
         for name in _walk(tick):
@@ -1021,10 +1300,11 @@ def terminal_line(root: Root, task: Task) -> str:
     return f"terminal: {task.terminal} — {passed} unit(s) verified, ${task.cost_usd:.2f}, {task.tick} ticks"
 
 
-def _settle(task: Task, caps: Caps, root: Root, echo: Echo) -> None:
+def _settle(task: Task, caps: Caps, root: Root, echo: Echo, clients: dict[str, Any] | None = None) -> None:
     """At the tick boundary: act on every answer the console landed, once, lift a ceiling stop that an extension
     has cleared, and return to the thinker whatever a `think` reached while it was held. Runs under the state lock,
-    so an operation landing meanwhile waits its turn."""
+    so an operation landing meanwhile waits its turn. Then the events of the order in flight land on the record
+    (`connectors.land`: saved, then acked)."""
     with state.LOCK:
         events = [_deliver(task, q) for q in task.questions if q.status == "answered" and q.disposition is None]
         if task.held is not None and len(task.thoughts) > task.held.directions:
@@ -1044,6 +1324,8 @@ def _settle(task: Task, caps: Caps, root: Root, echo: Echo) -> None:
                  "thought(s)")
         else:
             echo(f"answer {event['id']}: {event['disposition']}")
+    if clients:
+        connectors.land(task, root, clients, caps, echo)
 
 
 def awaited(task: Task) -> str:
@@ -1053,7 +1335,8 @@ def awaited(task: Task) -> str:
 
 def _hold(task: Task) -> tuple[str, ...] | None:
     """What the session waits on at the tick boundary: an open question, a pause, a ceiling stop, something held
-    for `approve`, or a thought (after `ideas` or `rest`)."""
+    for `approve`, a thought (after `ideas` or `rest`), or the order in flight: with nothing to exchange and no
+    trigger, or after a rest on it, the session waits for the service's next event (`order`), which never parks."""
     asked = state.open_questions(task)
     if asked:
         return ("question", asked[0].id)
@@ -1063,14 +1346,23 @@ def _hold(task: Task) -> tuple[str, ...] | None:
         return ("ceiling", task.stop_reason)
     if _awaits_approve(task):
         return ("held", task.held.kind)
+    flight = connectors.in_flight(task) and task.terminal is None
+    order = ("order", task.order.id or task.order.move) if flight else None
     if task.awaiting_thought and task.terminal is None:
+        if flight:
+            return None if connectors.due(task) is not None else order
         return ("thought", awaited(task))
+    if flight and connectors.due(task) is None and not any(TRIAGE[name](task) for name in graph.TRIGGERS):
+        return order
     return None
 
 
 def _waiting_line(task: Task, hold: tuple[str, ...], unattended: float) -> str:
     if hold[0] == "paused":
         return "waiting: paused — `protean ctl resume` releases it"
+    if hold[0] == "order":
+        return (f"waiting: order {hold[1]} runs on the {task.order.connector} connector — its next event, a thought "
+                "or a console operation ends the wait")
     if hold[0] == "ceiling":
         line = f"waiting: stopped ({hold[1]}) — `protean ctl extend $X` (or `N` ticks) widens it"
     elif hold[0] == "held":
@@ -1087,31 +1379,39 @@ def _waiting_line(task: Task, hold: tuple[str, ...], unattended: float) -> str:
 
 def _park(task: Task, hold: tuple[str, ...], caps: Caps, root: Root) -> None:
     """Nobody attached in time: an open question, a progression held for `approve` or a wait for a thought parks the
-    session `interrupted` (the held one stays in `task.json`); a ceiling stop stays `stopped`, naming the ceiling that
-    binds now (an extension may have cleared the first)."""
-    if hold[0] in ("question", "held", "thought"):
+    session `interrupted` (the held one stays in `task.json`), and so does at once the question of an order whose
+    connector is not on (`_strand`); a ceiling stop stays `stopped`, naming the ceiling that
+    binds now (an extension may have cleared the first). In the same critical section as the save, the brain's
+    long-term memory of the project gains one `park` line with the hold, and its `memory` event follows the `parked`
+    event (none for a scratch session)."""
+    if hold[0] in ("question", "held", "thought", "order"):
         task.terminal = "interrupted"
     else:
         task.stop_reason = ceiling(task, caps) or task.stop_reason
     with state.LOCK:
         state.save(root, task)
         state.append_log(root, task.id, {"event": "parked", "hold": hold[0], "on": hold[1]})
+        remembered = memory.logged(root, task, "park", hold=hold[0])
+        if remembered is not None:
+            state.append_log(root, task.id, remembered)
 
 
 def _mark_stopped(task: Task, root: Root, desk: Console) -> None:
     """The console's `stop`, Ctrl-C, SIGTERM and SIGHUP all end the drive with KeyboardInterrupt (`cli._interrupt`);
     the record then says `interrupted`, as an unattended park does, with a `parked` event (`hold` `stop`) — so a reader
     without the process tells a stopped session from a lost brain, and `protean resume` clears it as it clears a park
-    (audit 2026-10-23, D2). The mark goes on the record AS THE TICK LAST SAVED IT, never on the loop's in-memory task:
+    (audit 2026-10-23, D2). The mark goes on the record AS THE TICK LAST SAVED IT, never on the beat's in-memory task:
     that one carries what the tick has not saved yet — a unit's `attempts` counted before its clone, a verdict's
     status before its event — and persisting it burned a unit's attempt before it ever ran (audit F1). The console then
     serves THAT record, so the stream's last snapshot reads as `task.json` does, never the dirty copy (audit H3) — and
     takes it the moment it is read, before the mark, so a second signal mid-mark (a double Ctrl-C, SIGTERM then
     SIGHUP) leaves it serving the record once the read is done: after the save only the `parked` event is missing;
-    inside the save the stream says `interrupted` before disk does; during the read the loop's dirty task is still
+    inside the save the stream says `interrupted` before disk does; during the read the beat's dirty task is still
     what the console holds — as when the record cannot be read back at all, which marks nothing (audit I3, J1). The
     cut call's spend is already booked (`_charger`, which saves). A record already terminal (a ceiling, `close`,
-    `abandon`) keeps its own word."""
+    `abandon`) keeps its own word. A record that this mark parks gains, in the same critical section, one `park` line
+    (`hold` `stop`) in the brain's long-term memory, written from that record, and its `memory` event follows the
+    `parked` event (none for a scratch session)."""
     with state.LOCK:
         try:
             disk = state.load(root, task.id)
@@ -1122,22 +1422,54 @@ def _mark_stopped(task: Task, root: Root, desk: Console) -> None:
             disk.terminal = "interrupted"
             state.save(root, disk)
             state.append_log(root, task.id, {"event": "parked", "hold": "stop", "on": "the operator"})
+            remembered = memory.logged(root, disk, "park", hold="stop")
+            if remembered is not None:
+                state.append_log(root, task.id, remembered)
 
 
-def _drive(task: Task, caps: Caps, root: Root, runner: Runner, echo: Echo, desk: Console) -> Task:
-    """Tick until the task ends or parks, honoring the console at every tick boundary."""
+def _strand(task: Task, caps: Caps, root: Root, clients: dict[str, Any] | None, echo: Echo) -> bool:
+    """At a start, at a resume and before each beat: an order in flight whose connector is not on, or has no client in
+    this drive (`connectors.stranded`), can reach no service, so the session does not wait for it. It stops on the
+    runtime question `stale_tip`, whose text names the connector and the two ways on (`connectors.stranded_text`), and
+    parks at once (`_park`, hold `question`). An open `stale_tip` question is kept, never asked twice; a resume
+    supersedes it (`questions.repaired`) and checks again. True when the session parked."""
+    if task.terminal is not None:
+        return False
+    why = connectors.stranded(root, task, clients)
+    if not why:
+        return False
+    asked = next((q for q in state.open_questions(task) if q.reason == "stale_tip"), None)
+    if asked is None:
+        questions.ask(root, task, RUNTIME, "stale_tip", connectors.stranded_text(task, why))
+        asked = task.questions[-1]
+    order = task.order
+    echo(f"order {order.id or order.move}: the connector {order.connector} is not on ({why}); the session parks on "
+         f"question {asked.id}")
+    _park(task, ("question", asked.id), caps, root)
+    return True
+
+
+def _drive(task: Task, caps: Caps, root: Root, runner: Runner, echo: Echo, desk: Console,
+           clients: dict[str, Any] | None = None) -> Task:
+    """Tick until the task ends or parks, honoring the console at every tick boundary. With an order in flight, every
+    wait looks at the service of its connector (`connectors.Poll`), and the order's own wait never parks. An order in
+    flight whose connector is not on parks the session on a question before any wait (`_strand`)."""
+    poll = connectors.Poll(task, clients) if clients else None
     while True:
         seen = desk.mark()
-        _settle(task, caps, root, echo)
+        if _strand(task, caps, root, clients, echo):
+            break
+        _settle(task, caps, root, echo, clients)
         hold = _hold(task)
         if hold is None:
             desk.settled()
             if task.terminal is not None:
                 break
-            task = run_tick(task, caps, root, runner, echo)
+            task = run_tick(task, caps, root, runner, echo, clients)
             continue
         line = _waiting_line(task, hold, desk.unattended)
-        if not desk.wait(hold, seen, line, unattended=hold[0] != "paused"):
+        looks = {"poll": poll} if poll is not None and connectors.in_flight(task) else {}
+        if not desk.wait(hold, seen, line, unattended=hold[0] not in ("paused", "order"), **looks):
             _park(task, hold, caps, root)
             break
     echo(terminal_line(root, task))
@@ -1204,59 +1536,187 @@ def scratch_workspace(root: Root, task_id: str) -> Path:
     return path
 
 
+def _no_link_on_the_way(base: Path, name: str) -> bool:
+    """`name` is a relative path with no `..`, and no part of it that exists under `base` is a symlink. So a map file
+    is read from inside the repository and written inside the clone, never through a link out of either."""
+    parts = Path(name).parts
+    if not parts or Path(name).is_absolute() or ".." in parts:
+        return False
+    path = base
+    for part in parts:
+        path = path / part
+        if path.is_symlink():
+            return False
+    return True
+
+
+def check_project_repo(repo: Path) -> None:
+    """`repo` is the top of a git repository; else ValueError naming it (not a directory, not a git repository, or a
+    folder inside one). Fast: `run` checks it before it saves a record, and `clone_workspace` again."""
+    if not repo.is_dir():
+        raise ValueError(f"project repository {repo} is not a directory")
+    try:
+        worker.git(["rev-parse", "--git-dir"], repo)
+        inside = worker.git(["rev-parse", "--show-prefix"], repo).strip()
+    except worker.WorkerError as exc:
+        raise ValueError(f"project repository {repo} is not a git repository: {exc}") from None
+    if inside:
+        raise ValueError(f"project repository {repo} is a folder inside a git repository, not its top")
+
+
+def clone_workspace(root: Root, task_id: str, repo: Path, map_files: Sequence[str]) -> Path:
+    """The tree of a session started on a registered project (`Operator.projects`) with no workspace: a local clone of
+    `repo` under the brain, `workspaces/<session>/` (gitignored). A clone drops the files git ignores, so each of
+    `map_files` that is a regular file in `repo` and is absent from the clone is copied in (its folders made); a
+    symlink is never copied, and a name that leaves either tree is skipped. A `repo` that is not a directory, not a
+    git repository, or a folder inside one raises ValueError naming it. A failure after the clone starts (the clone,
+    its checkout, a map copy) removes the directory this call made before it raises, so a retry does not trip on it; a
+    directory that was there before is left as it was."""
+    check_project_repo(repo)
+    path = root.path / "workspaces" / task_id
+    path.parent.mkdir(parents=True, exist_ok=True)
+    made = not os.path.lexists(path)
+    try:
+        worker.git(["clone", "--quiet", "--no-hardlinks", str(repo.resolve()), str(path)], path.parent)
+        for name in dict.fromkeys(map_files):
+            source, target = repo / name, path / name
+            if not (_no_link_on_the_way(repo, name) and _no_link_on_the_way(path, name)):
+                continue
+            if source.is_file() and not os.path.lexists(target):
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(source, target)
+    except BaseException:
+        if made:
+            shutil.rmtree(path, ignore_errors=True)
+        raise
+    return path
+
+
+def _clone_or_stop(task: Task, root: Root, repo: Path) -> None:
+    """Make the clone of `repo` that a session started on a registered project works in, at `task.workspace`. The
+    caller holds the session's lock and has saved the record with `current` naming it, so a second brain is refused
+    while the clone runs. On any failure the half-made directory goes, the record is saved `stopped` with
+    `clone failed: <why>` (closed: `state.is_closed`), and the error is raised again."""
+    planned = Path(task.workspace)
+    made = not os.path.lexists(planned)
+    try:
+        clone_workspace(root, task.id, repo, [*director.MAP_FILES, *load_operator(root).map])
+    except BaseException as exc:
+        if made:
+            shutil.rmtree(planned, ignore_errors=True)
+        task.terminal, task.stop_reason = "stopped", state.CLONE_FAILED + (str(exc) or type(exc).__name__)
+        state.save(root, task)
+        raise
+
+
+def _files_or_stop(task: Task, root: Root, caps: Caps, paths: Sequence[str | Path]) -> None:
+    """Add each of the operator's `--file` paths to the new session's store (`files.add_path`: the lobby's own store
+    function and limits), before the first thinker call; the seed's thought holds their ids (`Task.thought_files`). The
+    caller holds the session's lock and has saved its record. A refusal saves the record `stopped` with `files
+    refused: <why>` (closed: `state.is_closed`) and raises again, as a failed clone does."""
+    try:
+        for path in paths:
+            task.thought_files.append(store.add_path(root, task.id, caps, Path(path))["id"])
+    except (store.Refused, OSError) as exc:
+        task.terminal, task.stop_reason = "stopped", state.FILES_REFUSED + (str(exc) or type(exc).__name__)
+        state.save(root, task)
+        raise
+    state.save(root, task)
+
+
 def run(thought: str, workspace: str | Path | None, root: Root, caps: Caps, runner: Runner,
         project: str = "_root", echo: Echo = _silent, *, unattended: float = 0.0,
-        notify: Notify | None = console.notify, mode: str = AUTO, paused: bool = False) -> Task:
+        notify: Notify | None = console.notify, mode: str = AUTO, paused: bool = False,
+        clone_from: Path | None = None, connect: connectors.Connect = connectors.connect,
+        files: Sequence[str | Path] = ()) -> Task:
     """Start a session on the operator's `thought` (`protean think`) in `mode` (logged with its start; `hold` holds even the
     first `task` move's plan) and run it, its console served, until it parks or stops. With no `workspace` the session
-    gets a scratch repository (`scratch_workspace`). Refused only while another brain is live; a parked session stays
+    gets a clone of `clone_from` when it is given (`clone_workspace`, with the map files of `director.MAP_FILES` and the
+    operator profile's `map`; its `start` event names the resolved path as `clone_of`), else a scratch repository
+    (`scratch_workspace`). The clone is made under the session's lock, after its record is saved and `current` names
+    it (`_clone_or_stop`), so a second brain is refused while it runs. Refused only while another brain is live; a
+    parked session stays
     as it was and `current` moves to the new one. `unattended` is how long a hold waits with no client attached
     before it parks; `notify` fires once per unattended hold. `paused` starts the session held at its first tick
-    boundary, as if a `pause` had landed before it (the fixture brain: nothing runs until a client presses Resume)."""
+    boundary, as if a `pause` had landed before it (the fixture brain: nothing runs until a client presses Resume).
+    `connect` makes the client of each connector that is on (`connectors.clients`; injected, as `runner` is), and a
+    profile or config entry that names a connector with no folder gives one notice line. `files` are the operator's
+    files (`protean think --file`): a path that is not a regular file starts
+    nothing, as a wrong repository does; after the record is saved, each is added to the session's store before the
+    first thinker call (`_files_or_stop`)."""
     if mode not in MODES:
         raise ValueError(f"mode {mode!r}: expected one of {', '.join(MODES)}")
     if workspace is not None:
         if not Path(workspace).is_dir():
             raise ValueError(f"workspace {workspace} is not a directory")
         worker.git(["rev-parse", "--git-dir"], Path(workspace))
+    for path in files:
+        if not Path(path).is_file():
+            raise ValueError(f"file {path} is not a regular file")
     _refuse_a_second(root)
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     task_id = state.new_task_id(now)
     if root.task_file(task_id).exists():
         raise ValueError(f"session {task_id} already exists; start again in a second")
-    scratch = workspace is None
-    if scratch:
+    clone_of = Path(clone_from).resolve() if workspace is None and clone_from is not None else None
+    scratch = workspace is None and clone_of is None
+    if clone_of is not None:
+        check_project_repo(Path(clone_from))  # a missing or wrong repository starts nothing, as before
+        workspace = root.path / "workspaces" / task_id  # the planned clone: made below, under the session's lock
+    elif scratch:
         workspace = scratch_workspace(root, task_id)
     task = Task(id=task_id, thought=thought, workspace=str(Path(workspace).resolve()),
                 project=project, created=now.isoformat(timespec="seconds"), mode=mode)
     with _task_lock(root, task.id):
         state.save(root, task)
         state.set_current(root, task.id)
+        if clone_of is not None:
+            _clone_or_stop(task, root, clone_of)
+        if files:
+            _files_or_stop(task, root, caps, files)
         state.append_log(root, task.id, {"event": "start", "thought": thought, "workspace": task.workspace,
-                                         "mode": task.mode})
+                                         "mode": task.mode, **({"clone_of": str(clone_of)} if clone_of is not None else {})})
         echo(f"session {task.id}: {thought}" + (" (mode hold: a task move's plan, each retry and each explore wait "
                                                 "for approve)" if task.mode == HOLD else ""))
         if scratch:
             echo(f"workspace: {task.workspace} (a fresh scratch repository: one empty commit)")
+        elif clone_of is not None:
+            echo(f"workspace: {task.workspace} (a clone of {clone_of})")
         if paused:  # landed before the console serves, so written as an offline operation is
             task.paused = True
             state.save(root, task)
             state.append_log(root, task.id, {"event": "pause", "actor": "console", "live": False})
+        for line in connectors.notices(root, caps):
+            echo(line)
+        clients = connectors.clients(root, task, connect)
         with console.serve(root, task, caps, echo, unattended, notify) as desk:
             try:
-                return _drive(task, caps, root, runner, echo, desk)
+                return _drive(task, caps, root, runner, echo, desk, clients)
             except KeyboardInterrupt:
                 _mark_stopped(task, root, desk)
+                _close_order(root, task.id, clients, echo)
                 raise
+
+
+def _close_order(root: Root, task_id: str, clients: dict[str, Any] | None, echo: Echo) -> None:
+    """After the drive ended on a `close` (or an abandon), the cancel of the order in flight that it made due goes to
+    the service of its connector (`connectors.close`). A failure here never masks the interruption."""
+    try:
+        line = connectors.close(root, task_id, clients)
+    except Exception as exc:  # noqa: BLE001 - the interruption that ended the drive still propagates
+        line = f"the order's cancel failed: {exc}"
+    if line:
+        echo(line)
 
 
 def resume(root: Root, caps: Caps, runner: Runner, extend_usd: float = 0.0, extend_ticks: int = 0,
            abandon: bool = False, echo: Echo = _silent, *, unattended: float = 0.0,
-           notify: Notify | None = console.notify, session: str | None = None) -> Task:
+           notify: Notify | None = console.notify, session: str | None = None,
+           connect: connectors.Connect = connectors.connect) -> Task:
     """Continue a session, its console served, or abandon it: the named `session` (`protean resume <session>`, which
     then becomes the current one, unless another brain is live) or, with none named, the current one. Spend a kill left
     unbooked is booked first; a call lost before its receipt opens a runtime question. `extend_usd`/`extend_ticks`
-    (`resume --extend`) are one console `extend`, landed before the loop starts."""
+    (`resume --extend`) are one console `extend`, landed before the beat starts."""
     if session is not None:
         if not SESSION_NAME.fullmatch(session) or not root.task_file(session).is_file():
             raise ValueError(f"no session {session} in {root.path}")
@@ -1271,14 +1731,19 @@ def resume(root: Root, caps: Caps, runner: Runner, extend_usd: float = 0.0, exte
         if session is not None:
             state.set_current(root, task_id)
         task = _prepare(state.load(root, task_id), root, caps, extend_usd, extend_ticks, abandon, echo)
+        clients = connectors.clients(root, task, connect)
         if state.is_closed(task):
+            _close_order(root, task.id, clients, echo)
             echo(terminal_line(root, task))
-            return task
+            return state.load(root, task.id)
+        for line in connectors.notices(root, caps):
+            echo(line)
         with console.serve(root, task, caps, echo, unattended, notify) as desk:
             try:
-                return _drive(task, caps, root, runner, echo, desk)
+                return _drive(task, caps, root, runner, echo, desk, clients)
             except KeyboardInterrupt:
                 _mark_stopped(task, root, desk)
+                _close_order(root, task.id, clients, echo)
                 raise
 
 
@@ -1295,6 +1760,8 @@ def _prepare(task: Task, root: Root, caps: Caps, extend_usd: float, extend_ticks
         closed = state.open_questions(task)
         for question in closed:
             question.status, question.disposition = "superseded", "abandoned"
+        if connectors.in_flight(task):  # an abandon ends the order too, as a close does (`_close_order`)
+            task.order.cancel = True
         shutil.rmtree(root.clones_dir(task.id), ignore_errors=True)
         task.terminal, task.stop_reason = "stopped", "abandoned"
         state.save(root, task)
@@ -1313,14 +1780,16 @@ def _prepare(task: Task, root: Root, caps: Caps, extend_usd: float, extend_ticks
     return task
 
 
-def offline_op(root: Root, caps: Caps, op: str, body: dict[str, Any]) -> dict[str, Any] | None:
+def offline_op(root: Root, caps: Caps, op: str, body: dict[str, Any],
+               connect: connectors.Connect = connectors.connect) -> dict[str, Any] | None:
     """Land a console operation straight in the current session's `task.json` when no brain drives it (the file is
     the truth): an answer, a think or an extend for a parked session, then `protean resume`. None when a brain holds
     the session; refused (`console.Refused`) when the operation needs one. A think or an answer whose `request_id` the
     record already holds returns the original event and writes nothing (`console.replayed`), as the live console
     does, except the event itself when an earlier log append failed (`console.relog`); with another payload it is
     refused (409). A failed save raises and lands nothing; a log append that fails after the save raises
-    `console.Unlogged`, whose message says the operation landed."""
+    `console.Unlogged`, whose message says the operation landed. A `close` cancels the session's order in flight
+    through the service of its connector (`connectors.close`), once the close is saved."""
     task = state.current(root)
     if task is None:
         raise ValueError(f"no session in {root.path}")
@@ -1334,7 +1803,7 @@ def offline_op(root: Root, caps: Caps, op: str, body: dict[str, Any]) -> dict[st
                 except OSError as exc:
                     raise console.unlogged(op, exc) from exc
                 return original
-            event = console.apply(task, caps, op, body, False)
+            event = console.apply(task, caps, op, body, False, have=console.session_files(root, task.id, op, body))
             state.save(root, task)
             try:
                 state.append_log(root, task.id, event)
@@ -1345,6 +1814,7 @@ def offline_op(root: Root, caps: Caps, op: str, body: dict[str, Any]) -> dict[st
                 if remembered is not None:
                     state.append_log(root, task.id, remembered)
                 shutil.rmtree(root.clones_dir(task.id), ignore_errors=True)
+                _close_order(root, task.id, connectors.clients(root, task, connect), _silent)
             return event
     except TaskRunning:
         return None

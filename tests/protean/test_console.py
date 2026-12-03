@@ -28,7 +28,7 @@ from typing import Any
 
 import pytest
 
-from protean import cli, loop, state
+from protean import beat, cli, state
 from protean.dry import ScriptedRunner, make_workspace
 from protean.graph import console, director, worker
 from protean.graph.budget import Caps
@@ -157,9 +157,10 @@ def _events(root: Root, task_id: str, kind: str) -> list[dict]:
 
 
 def _rested(line: dict) -> bool:
-    """The last line the loop logs for a `rest` move, before it waits for a thought: its tick's `fired` event, which
-    ends every tick (shape SPEC decision 8), after the record's change (`thought`)."""
-    return line.get("event") == "fired" and "rest" in line.get("walked", [])
+    """The last line the beat logs for a `rest` move, before it waits for a thought: its beat's `fired` event, which
+    ends every beat (shape SPEC decision 8), after the record's change (`thought`); its firing is the rest interrupt
+    (beat SPEC decision 5)."""
+    return line.get("event") == "fired" and "rest" in [firing["node"] for firing in line.get("fire", [])]
 
 
 def _parked_on_a_thought(root: Root, task: Task) -> bool:
@@ -180,13 +181,13 @@ def _gated(scripted: ScriptedRunner, attached: threading.Event):
 
 
 def _in_client_thread(script) -> tuple[threading.Thread, dict]:
-    """Run the scripted client beside the loop, which stays on the main thread (where `stop` sends its SIGINT)."""
+    """Run the scripted client beside the beat, which stays on the main thread (where `stop` sends its SIGINT)."""
     seen: dict = {}
 
     def body() -> None:
         try:
             script(seen)
-        except BaseException as exc:  # surfaced by the test after the run
+        except BaseException as exc:  # noqa: BLE001 - surfaced by the test after the run
             seen["error"] = exc
     thread = threading.Thread(target=body, daemon=True)
     thread.start()
@@ -236,7 +237,7 @@ def test_snapshot_then_stream_pause_holds_think_is_carried_whole_and_the_answer_
             stream.close()
 
     thread, seen = _in_client_thread(script)
-    task = loop.run("g", workspace, root, Caps(), runner, unattended=0.2)
+    task = beat.run("g", workspace, root, Caps(), runner, unattended=0.2)
     thread.join(15)
     assert "error" not in seen, repr(seen.get("error"))
     assert _parked_on_a_thought(root, task) and [u.status for u in task.units] == ["passed", "passed"]
@@ -292,7 +293,7 @@ def test_a_runtime_question_and_its_answer_never_reach_the_thinker(env: tuple[Ro
             stream.close()
 
     thread, seen = _in_client_thread(script)
-    task = loop.run("g", workspace, root, Caps(), _gated(scripted, attached), unattended=0.2)
+    task = beat.run("g", workspace, root, Caps(), _gated(scripted, attached), unattended=0.2)
     thread.join(15)
     assert "error" not in seen, repr(seen.get("error"))
     asked = seen["asked"]
@@ -331,7 +332,7 @@ def test_a_ceiling_stop_waits_for_extend_while_a_client_is_attached(env: tuple[R
             stream.close()
 
     thread, seen = _in_client_thread(script)
-    task = loop.run("g", workspace, root, Caps(max_usd=0.5), _gated(scripted, attached), unattended=0.2)
+    task = beat.run("g", workspace, root, Caps(max_usd=0.5), _gated(scripted, attached), unattended=0.2)
     thread.join(15)
     assert "error" not in seen, repr(seen.get("error"))
     assert seen["stopped"]["reason"] == "max_usd: 0.60 >= 0.5" and seen["calls_while_stopped"] == 1
@@ -414,7 +415,7 @@ def test_stop_takes_the_ctrl_c_path_books_the_call_in_flight_and_exits_130(
 
 @pytest.fixture
 def live(env: tuple[Root, Path]):
-    """A console served for a task with three open questions (director, unknown spend, cap hit), no loop
+    """A console served for a task with three open questions (director, unknown spend, cap hit), no beat
     running; `stop` records its interrupt instead of signalling the test's own thread."""
     root, workspace = env
     task = Task(id="task-20261010T150000", goal="g", workspace=str(workspace),
@@ -502,7 +503,8 @@ def test_extend_is_the_only_operation_that_changes_a_ceiling_and_never_a_per_cal
     start = in_force()
     assert start == {"max_usd": 25.0, "max_ticks": 100, "extra_usd": 0.0, "extra_ticks": 0, "accrued_usd": 0.0,
                      "allowance_usd": 25.0, "active_seconds": 0.0, "director_call_usd": 2.0, "worker_call_usd": 4.0,
-                     "reader_call_usd": 1.5, "reader_max_usd": 7.0, "reader_usd": 0.0, "counted_usd": 0.0}
+                     "reader_call_usd": 1.5, "reader_max_usd": 7.0, "reader_usd": 0.0, "describer_call_usd": 1.0,
+                     "describer_max_usd": 5.0, "describer_usd": 0.0, "connectors_usd": 0.0, "counted_usd": 0.0}
     for path, body in [("/pause", {}), ("/resume", {}), ("/think", {"text": "use tabs", "decide": True}),
                        ("/answer", {"id": "q1", "text": "a.txt"}), ("/answer", {"id": "q2", "text": "yes"}),
                        ("/stop", {})]:
@@ -532,7 +534,7 @@ def test_extend_is_the_only_operation_that_changes_a_ceiling_and_never_a_per_cal
 
 
 def test_an_answer_closes_only_its_id_once_and_bad_operations_change_nothing(live):
-    root, task, desk, client, _ = live
+    root, task, _desk, client, _ = live
     assert client.call("POST", "/answer", {"id": "q2", "text": "maybe"})[0] == 409  # unknown spend takes `yes`
     assert client.call("POST", "/answer", {"id": "q3", "text": "yes"})[0] == 409  # a cap hit takes `extend`
     assert client.call("POST", "/answer", {"id": "q7", "text": "yes"})[0] == 404
@@ -667,7 +669,7 @@ def test_the_stream_ends_with_a_snapshot_of_the_state_the_run_ended_in(env: tupl
 
     thread, seen = _in_client_thread(script)
     with pytest.raises(KeyboardInterrupt):
-        loop.run("g", workspace, root, Caps(), runner, unattended=0.2)
+        beat.run("g", workspace, root, Caps(), runner, unattended=0.2)
     thread.join(15)
     assert "error" not in seen, repr(seen.get("error"))
     task = state.current(root)
@@ -708,7 +710,7 @@ def _stop_during_the_clone_with_a_client_attached(root: Root, workspace: Path,
 
     thread, seen = _in_client_thread(script)
     with pytest.raises(KeyboardInterrupt):
-        loop.run("g", workspace, root, Caps(), runner, unattended=0.2)
+        beat.run("g", workspace, root, Caps(), runner, unattended=0.2)
     thread.join(15)
     assert "error" not in seen, repr(seen.get("error"))
     return seen, state.current(root)
@@ -717,7 +719,7 @@ def _stop_during_the_clone_with_a_client_attached(root: Root, workspace: Path,
 def test_a_stop_during_a_clone_streams_the_record_on_disk_as_its_last_snapshot(env: tuple[Root, Path],
                                                                             monkeypatch: pytest.MonkeyPatch):
     """Audit 2026-10-23, H3 (F1's stream half): the mark writes the record on disk, but the stream's last snapshot was
-    still built from the loop's in-memory task — the attached window's final page read "Attempts 1" for a unit that
+    still built from the beat's in-memory task — the attached window's final page read "Attempts 1" for a unit that
     never ran while `task.json` and `/session` said 0. The console now serves the record the mark wrote."""
     root, workspace = env
     seen, task = _stop_during_the_clone_with_a_client_attached(root, workspace, monkeypatch)
@@ -753,7 +755,7 @@ def test_a_second_interrupt_mid_mark_still_streams_the_record_on_disk(env: tuple
 
 def test_stop_during_a_wait_ends_the_run_even_when_sigint_is_ignored(env: tuple[Root, Path]):
     """A brain launched in the background (a shell's `&`, later launchd) inherits SIGINT ignored, so the stop's
-    SIGINT alone did nothing while the loop waited on an open question. The wait itself must honor the stop."""
+    SIGINT alone did nothing while the beat waited on an open question. The wait itself must honor the stop."""
     root, workspace = env
     runner = ScriptedRunner([_reply({"ask": "which file?"})], [])
     previous = signal.signal(signal.SIGINT, signal.SIG_IGN)
@@ -767,7 +769,7 @@ def test_stop_during_a_wait_ends_the_run_even_when_sigint_is_ignored(env: tuple[
 
         thread, seen = _in_client_thread(script)
         with pytest.raises(KeyboardInterrupt):
-            loop.run("g", workspace, root, Caps(), runner, unattended=30.0)
+            beat.run("g", workspace, root, Caps(), runner, unattended=30.0)
         thread.join(10)
     finally:
         signal.signal(signal.SIGINT, previous)
@@ -802,9 +804,9 @@ def test_the_snapshot_prices_each_seat_from_its_model_and_null_when_unpinned():
     opus = {"input": 5.0, "output": 25.0, "cache_read": 0.5, "cache_creation": 10.0}
     caps = Caps(prices={"claude-opus-5": opus}, reader_model="made-up-reader-3")
     assert console.snapshot(Task("t", "g", "/w"), caps, live=False)["prices"] == {
-        "director": opus, "worker": opus, "reader": None}
+        "director": opus, "worker": opus, "reader": None, "describer": opus}
     assert console.snapshot(Task("t", "g", "/w"), Caps(), live=False)["prices"] == {
-        "director": None, "worker": None, "reader": None}
+        "director": None, "worker": None, "reader": None, "describer": None}
 
 
 def test_snapshot_names_the_project() -> None:

@@ -11,9 +11,9 @@ from pathlib import Path
 
 import pytest
 
+from protean.dry import ScriptedRunner, make_workspace
 from protean.graph import worker
 from protean.graph.budget import Caps
-from protean.dry import ScriptedRunner, make_workspace
 from protean.runner import RunResult, real_runner
 from protean.state import Predicate, Root, Task, Unit
 
@@ -146,6 +146,27 @@ def test_delivery_is_checked_after_the_worker_run(ready: tuple[Root, Task], acti
         _git(Path(task.workspace), "branch", f"unit/{task.id}/u1/blocker")
     res = worker.run_unit(task, task.units[0], Caps(), root, _acting(action))
     assert res.delivered is False and note in res.delivery_note and res.cost_usd == 0.5
+
+
+def test_a_change_list_that_git_cannot_read_is_named_and_never_reads_as_no_change(ready: tuple[Root, Task],
+                                                                                  monkeypatch: pytest.MonkeyPatch):
+    """A branch that carries a commit, and a `git diff` that fails: the attempt is undelivered for that reason, in
+    git's words. It is never reported as a branch with no change."""
+    root, task = ready
+
+    def commit(clone: Path) -> None:
+        _write_only(clone)
+        _git(clone, "add", "-A")
+        _git(clone, "-c", "user.name=t", "-c", "user.email=t@t.invalid", "commit", "-qm", "a")
+
+    def unreadable(workspace, base, ref, present_only=False):
+        raise worker.WorkerError("git diff: the object store is damaged")
+
+    monkeypatch.setattr(worker, "changed_paths", unreadable)
+    res = worker.run_unit(task, task.units[0], Caps(), root, _acting(commit))
+    assert res.delivered is False and res.changed == []
+    assert "the changes on the branch could not be read: git diff: the object store is damaged" in res.delivery_note
+    assert "nothing was delivered" not in res.delivery_note
 
 
 def test_the_call_cap_is_clipped_to_what_the_task_has_left(ready: tuple[Root, Task]):

@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from protean import loop
+from protean import beat
 from protean.dry import FIXTURES, ScriptedRunner, make_workspace, read_jsonl
 from protean.graph import director
 from protean.graph.budget import Caps
@@ -85,7 +85,7 @@ def run_retry_scenario(tmp_path: Path) -> tuple[Task, Root, Recording]:
     """One unit, three attempts: findings on attempts 2 and 3, then a pass and a `rest`."""
     root, workspace = _env(tmp_path)
     runner = Recording(ScriptedRunner([_reply({"task": [U1]}), _reply({"rest": True})], ATTEMPTS))
-    task = loop.run("g", workspace, root, Caps(max_attempts_per_unit=3), runner, unattended=0.0, notify=None)
+    task = beat.run("g", workspace, root, Caps(max_attempts_per_unit=3), runner, unattended=0.0, notify=None)
     return task, root, runner
 
 
@@ -94,7 +94,7 @@ def run_broke_scenario(tmp_path: Path) -> tuple[Task, Root, Recording]:
     root, workspace = _env(tmp_path)
     folder = FIXTURES / "deps-broken"
     runner = Recording(ScriptedRunner(read_jsonl(folder / "director.jsonl"), read_jsonl(folder / "worker.jsonl")))
-    task = loop.run("g", workspace, root, Caps(), runner, unattended=0.0, notify=None)
+    task = beat.run("g", workspace, root, Caps(), runner, unattended=0.0, notify=None)
     return task, root, runner
 
 
@@ -182,7 +182,7 @@ def test_a_retry_with_nothing_graded_says_so(tmp_path: Path):
     gave_up = {"write": {}, "commit": False, "exit_code": 1, "result": "could not", "total_cost_usd": 0.5}
     runner = Recording(ScriptedRunner([_reply({"task": [unit]}), _reply({"ask": "now what?"})],
                                       [gave_up, gave_up]))
-    task = loop.run("g", workspace, root, Caps(), runner, unattended=0.0, notify=None)
+    task = beat.run("g", workspace, root, Caps(), runner, unattended=0.0, notify=None)
     assert task.units[0].status == "failed"
     second = runner.editor_inputs()[1]
     assert "commit evaluated: none (nothing was graded)\n" in second

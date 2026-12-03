@@ -12,24 +12,50 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from protean.graph import budget, grade, graph, memory
+from protean.graph import budget, grade, graph, memory, tex
+from protean.graph import connectors as connectors_node
+from protean.graph import files as store
 from protean.graph.budget import Caps
 from protean.operator import Operator, load_operator
-from protean.runner import (NO_MCP, Charge, Runner, RunResult, cap_bound, charged_cap, floor_reason, no_charge, usd_cap,
-                            usd_left)
-from protean.state import (DIRECTOR, LOCK, MOVE_KINDS, Idea, Move, OpenItem, Predicate, Root, Task, Unit,
-                           predicate_view, save)
+from protean.runner import (
+    NO_MCP,
+    Charge,
+    Runner,
+    RunResult,
+    cap_bound,
+    charged_cap,
+    floor_reason,
+    no_charge,
+    usd_cap,
+    usd_left,
+)
+from protean.state import (
+    DIRECTOR,
+    LOCK,
+    MOVE_KINDS,
+    Idea,
+    Move,
+    OpenItem,
+    Predicate,
+    Root,
+    Task,
+    Unit,
+    open_question,
+    predicate_view,
+    save,
+)
+from protean.state import order_open as state_open
 
 TOOLS = ("Read", "Grep", "Glob")
 UNIT_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
 PARENT_ID = re.compile(r"(\S+) (p[1-9][0-9]*)")
-# The gate's admission of a decoded plan's branches (`gate.admit`, bound by the loop): the plan's units and what this
+# The gate's admission of a decoded plan's branches (`gate.admit`, bound by the beat): the plan's units and what this
 # plan has spent but not booked; the refusal line(s) to retry with, empty when admitted. The director never sees more.
 Admit = Callable[[list[Unit], float], list[str]]
 
@@ -57,9 +83,15 @@ def pending_notes(root: Root, task_id: str) -> list[str]:
 
 def _units_view(task: Task) -> list[dict[str, Any]]:
     """The units as the seat sees them: status, attempts, needs, the worker's last summary with its grade, and the
-    predicates."""
-    return [{"id": u.id, "intent": u.intent, "status": u.status, "attempts": u.attempts, "needs": u.needs,
-             "summary": u.summary, "predicates": [predicate_view(p) for p in u.predicates]} for u in task.units]
+    predicates; and `question`, only while the unit's worker's question is open (a `reply` answers it)."""
+    views = []
+    for u in task.units:
+        view = {"id": u.id, "intent": u.intent, "status": u.status, "attempts": u.attempts, "needs": u.needs,
+                "summary": u.summary, "predicates": [predicate_view(p) for p in u.predicates]}
+        if (asked := open_question(u)) is not None:
+            view["question"] = asked.text
+        views.append(view)
+    return views
 
 
 def _move_view(move: Move) -> dict[str, Any]:
@@ -77,6 +109,16 @@ def _move_view(move: Move) -> dict[str, Any]:
         shown["ideas"] = [asdict(idea) for idea in move.ideas]
     if move.report is not None:
         shown["unverified_report"] = move.report
+    if move.unit:  # a reply's unit, or an order's
+        shown["unit"] = move.unit
+    if move.kind == "reply" and (move.unit or move.question):
+        shown["answer"] = move.answer
+    if move.connector:
+        shown["connector"] = move.connector
+    if move.order:
+        shown["order"] = move.order
+    if move.answers:
+        shown["answers"] = [dict(a) for a in move.answers]
     return shown
 
 
@@ -89,14 +131,39 @@ def last_answer(task: Task) -> dict[str, str] | None:
     return {"id": asked[-1].id, "question": asked[-1].text, "answer": asked[-1].answer}
 
 
+MAP_FILES = ("CLAUDE.md", "README.md")  # the project's own map, in the order the thinker reads it; the operator's profile adds more
+
+
+def project_map(workspace: str, extra: Sequence[str] = ()) -> list[str]:
+    """The map files of `MAP_FILES`, then the operator's own (`Operator.map`, in its order, duplicates dropped), that
+    are regular files in the workspace (a symlink never counts: a map that links out of the workspace is not the
+    project's), relative to the workspace. Pure: no git call, and no file's text is read."""
+    names = list(MAP_FILES) + [name for name in extra if name not in MAP_FILES]
+    return [name for name in dict.fromkeys(names) if (p := Path(workspace) / name).is_file() and not p.is_symlink()]
+
+
+def _doctrine_folder(path: Path) -> bool:
+    """True when `path` is a real directory: a symlink is never one, so a linked `doctrine` can never widen the
+    thinker's reach to the brain root (`state/` holds the console token) or anywhere else."""
+    return path.is_dir() and not path.is_symlink()
+
+
 def thinker_message(task: Task, caps: Caps, notes: list[str], operator: dict[str, str] | None = None,
-                    memory: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+                    memory: list[dict[str, Any]] | None = None, doctrine: Path | None = None,
+                    extra_map: Sequence[str] = (), connectors: dict[str, Any] | None = None,
+                    files: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     """What the thinker is shown each call: the thought record (thought, standing, open, decided),
     every thought in order, the units with their statuses and the worker's summaries, the moves, the budget left for
-    the session (its allowance less its cost), the notes the loop passes, and the operator's answer
+    the session (its allowance less its counted spend: the reader's and the describer's never count), the notes the
+    beat passes, and the operator's answer
     to its last `ask`. Built from the record and `notes` alone, so no runtime question or answer, transcript line
     or reader exchange is ever in it. `memory`, when non-empty, is the brain's long-term memory of earlier sessions on
-    the project (`memory.recall`), carried as is."""
+    the project (`memory.recall`), carried as is. `doctrine` (`Root.doctrine_dir`) is carried as its path only when it
+    is a directory, and `map` (`project_map`) only when the workspace has a map file; no file's text is ever in it.
+    `connectors` (`connectors.message_view`: `connectors`, the shell of each connector that is on with the path of its
+    instructions, and `order`, the session's order) is carried only when a connector is on, and never a line of an
+    instructions file. `files` (`files.seat_view`: the operator's files of the session, each with its absolute path)
+    is carried only when the session has one; with none, the message is what it was before."""
     message: dict[str, Any] = {
         "thought": task.thought,
         "standing": task.standing,
@@ -106,7 +173,7 @@ def thinker_message(task: Task, caps: Caps, notes: list[str], operator: dict[str
         "operator": operator if operator is not None else Operator().as_message(),
         "workspace": task.workspace,
         "tick": task.tick,
-        "budget_left_usd": round(budget.allowance(task, caps) - task.cost_usd, 2),
+        "budget_left_usd": round(budget.allowance(task, caps) - budget.counted_usd(task), 2),
         "ticks_left": caps.max_ticks + task.extra_ticks - task.tick,
         "max_attempts_per_unit": caps.max_attempts_per_unit,
         "units": _units_view(task),
@@ -118,6 +185,14 @@ def thinker_message(task: Task, caps: Caps, notes: list[str], operator: dict[str
         message["answer"] = answer
     if memory:
         message["memory"] = memory
+    if doctrine is not None and _doctrine_folder(doctrine):
+        message["doctrine"] = str(doctrine)
+    if found := project_map(task.workspace, extra_map):
+        message["map"] = found
+    if connectors is not None:
+        message.update(connectors)
+    if files:
+        message["files"] = files
     return message
 
 
@@ -135,20 +210,30 @@ def warm(task: Task, now: datetime | None = None) -> bool:
         last = datetime.fromisoformat(task.director_called_at)
     except ValueError:
         return False
-    now = now or datetime.now(timezone.utc)
+    now = now or datetime.now(UTC)
     return (now - last).total_seconds() < STRETCH_SECONDS
 
 
-def argv(task: Task, caps: Caps, root: Root, spent: float = 0.0, session: str | None = None) -> list[str]:
-    """The thinker's call: no user settings, no MCP servers, read-only tools on the workspace, the prompt on every
-    call; `session` resumes the seat's own session (a warm stretch, `warm`), else the call is a fresh session whose
-    whole memory is the thought record in the message."""
+def argv(task: Task, caps: Caps, root: Root, spent: float = 0.0, session: str | None = None,
+         files: bool = False, folders: Sequence[Path] = ()) -> list[str]:
+    """The thinker's call: no user settings, no MCP servers, read-only tools on the workspace and, when it is a
+    directory, on the doctrine folder (`Root.doctrine_dir`, never the root, whose `state/` holds the console token), on
+    the folder of each connector that is on (`folders`, `connectors.folders`: its instructions file is there), and
+    with `files` (the session has a file that is not removed) on the session's files folder exactly (`files.folder`),
+    the prompt on every call; `session` resumes the seat's own session (a warm stretch, `warm`), else the call is a
+    fresh session whose whole memory is the thought record in the message."""
     args = [
         "claude", "-p", "--setting-sources", "", *NO_MCP, "--output-format", "json",
         "--max-budget-usd", usd_cap(caps.director_call_usd, task, caps, spent),
         "--model", caps.director_model, "--permission-mode", "dontAsk", "--tools", *TOOLS, "--allowedTools", *TOOLS,
         "--add-dir", task.workspace,
     ]
+    if _doctrine_folder(root.doctrine_dir):
+        args += ["--add-dir", str(root.doctrine_dir)]
+    for folder in folders:
+        args += ["--add-dir", str(folder)]
+    if files:
+        args += ["--add-dir", str(store.folder(root, task.id))]
     if session:
         args += ["--resume", session]
     return args + ["--system-prompt", root.thinker_prompt.read_text(encoding="utf-8")]
@@ -305,8 +390,8 @@ def _protected_problems(predicate: Predicate) -> list[str]:
     if predicate.kind != "command":
         return ["protected is only for a command predicate"] if predicate.protected else []
     if predicate.retain and not predicate.protected:
-        return ['a retained command needs "protected": the paths that control its result (its tests, their config), '
-                'or "retain": false when it only proves this unit\'s delivery']
+        return [('a retained command needs "protected": the paths that control its result (its tests, their config), '
+                'or "retain": false when it only proves this unit\'s delivery')]
     return []
 
 
@@ -362,6 +447,7 @@ def _cycle(start: str, graph: dict[str, list[str]]) -> list[str] | None:
 
 
 IDEAS_MIN, IDEAS_MAX = 3, 7
+REPLY_LINES, REPLY_CHARS = 5, 1000  # a reply's answer: at most a few lines
 STANDING_SENTENCES = 5
 STATE_KEYS = ("standing", "open")
 BRAIN_KEYS = ("decided", "moves")  # the thought record's parts only the brain writes
@@ -372,8 +458,12 @@ _SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
 class MoveReply:
     """One decoded thinker answer: exactly one move (`kind`, one of `MOVE_KINDS`) and the `state` it leaves, its
     `standing` stripped and its `open` items. The move's content sits in the field its kind uses: `ideas`, `brief`
-    (explore), `units` (task, every one `pending`) or `question` (ask); a rest carries none. `fire` is the firing set,
-    derived from the kind (`graph.FIRES`) when none is given: the reply on the wire stays one move."""
+    (explore), `units` (task, every one `pending`), `question` (ask), `unit` and `answer` (a reply to a unit), or
+    `order_question`, `answer` and `why` (a reply to a question of the open order), `to` with `charter` or `cancel`
+    (connect: the connector, and the order as it decoded it; the order's one unit in `units`); a rest carries none.
+    `fire` is the firing set, derived from the kind
+    (`graph.FIRES`) when none is given, and set by decode to the one node a reply fires: the reply on the wire stays
+    one move."""
 
     kind: str
     standing: str
@@ -383,6 +473,13 @@ class MoveReply:
     units: list[Unit] = field(default_factory=list)
     question: str = ""
     fire: list[str] = field(default_factory=list)
+    unit: str = ""
+    answer: str = ""
+    order_question: str = ""
+    why: str = ""
+    charter: dict[str, Any] | None = None
+    cancel: bool = False
+    to: str = ""
 
     def __post_init__(self) -> None:
         if not self.fire:
@@ -476,14 +573,52 @@ def _decode_ideas(value: object, open_items: list[OpenItem] | None) -> tuple[lis
     return ideas, errors
 
 
-def _decode_one(kind: str, value: object, task: Task, open_items: list[OpenItem] | None) -> tuple[MoveReply, list[str]]:
-    """The move's own content; a `task` move's units through the plan's own validation (`_decode_units`)."""
+def _answer_errors(answer: str | None) -> list[str]:
+    if answer is None:
+        return ["reply.answer must be non-empty text"]
+    if len(answer.splitlines()) > REPLY_LINES or len(answer) > REPLY_CHARS:
+        return [f"reply.answer must be at most {REPLY_LINES} lines and {REPLY_CHARS} characters"]
+    return []
+
+
+def _decode_reply(value: object, task: Task) -> tuple[str, str, list[str]]:
+    """A `reply`: `{"unit": "<id>", "answer": "..."}`, the unit a pending one whose worker's question is open, the
+    answer non-empty text of at most `REPLY_LINES` lines and `REPLY_CHARS` characters."""
+    if not isinstance(value, dict) or set(value) != {"unit", "answer"}:
+        return "", "", ['reply must be {"unit": "<unit id>", "answer": "..."}']
+    uid, answer, errors = value["unit"], _text(value["answer"]), []
+    unit = next((u for u in task.units if u.id == uid), None) if isinstance(uid, str) else None
+    if unit is None:
+        errors.append(f"reply names {uid!r}, which is no unit in the session")
+    elif unit.status != "pending" or open_question(unit) is None:
+        errors.append(f"reply names {unit.id}, whose worker asked no open question")
+    errors += _answer_errors(answer)
+    return (unit.id if unit is not None else ""), answer or "", errors
+
+
+def _decode_one(kind: str, value: object, task: Task, open_items: list[OpenItem] | None,
+                on: Mapping[str, Any] | None = None) -> tuple[MoveReply, list[str]]:
+    """The move's own content; a `task` move's units through the plan's own validation (`_decode_units`); with a
+    connector on, a `connect` move and a `reply` to a question of the open order (`graph/connectors.py`)."""
     reply = MoveReply(kind=kind, standing="")
     if kind == "ideas":
         reply.ideas, errors = _decode_ideas(value, open_items)
         return reply, errors
     if kind == "task":
         reply.units, errors = _decode_units(value, task)
+        return reply, errors
+    if kind == "reply" and on and isinstance(value, dict) and "question" in value:
+        qid, answer, why, errors = connectors_node.reply_errors(value, task)
+        answer = _text(answer)
+        reply.order_question, reply.answer, reply.why, reply.fire = qid, answer or "", why, ["connectors"]
+        return reply, errors + _answer_errors(answer)
+    if kind == "reply":
+        reply.unit, reply.answer, errors = _decode_reply(value, task)
+        reply.fire = ["worker"]
+        return reply, errors
+    if kind == "connect":  # the order's one unit, when it returns a branch, decoded as a task's units
+        reply.to, reply.charter, reply.cancel, reply.units, errors = connectors_node.decode_move(value, task, on or {},
+                                                                                             _decode_units)
         return reply, errors
     if kind == "rest":
         return reply, [] if value is True else ["rest must be true"]
@@ -497,30 +632,38 @@ def _decode_one(kind: str, value: object, task: Task, open_items: list[OpenItem]
     return reply, []
 
 
-def decode_move(text: str, task: Task) -> tuple[MoveReply | None, list[str]]:
-    """Decode a thinker reply against the task: exactly one of the five moves plus `state`, nothing else. Any other
+def decode_move(text: str, task: Task, on: Mapping[str, Any] | None = None) -> tuple[MoveReply | None, list[str]]:
+    """Decode a thinker reply against the task: exactly one of the six moves plus `state`, nothing else, and with a
+    connector on (`on`, `connectors.on`: each by name) the seventh, `connect`; while an order is open, only a `reply`
+    to one of its questions, a `connect` cancel, an `ask` and a `rest` (`connectors.move_errors`). Any other
     shape returns every problem found, for the retry with its errors (the same path as a malformed plan); `decided`
     and `moves` are the brain's, and the reply never sets a unit's status. The move's firing set (`MoveReply.fire`) is
-    checked against the registry (`graph.firing_errors`): exactly one firing, of a node the thinker may fire. A key
-    that names a node only the runtime fires (the reader, the grader, save) says so beside its drop."""
-    obj, problem = first_object(text)
+    checked against the registry (`graph.firing_errors`): exactly one firing, of a node the thinker may fire or an
+    interrupt. A key that names what only the runtime runs (a node such as the grader, a step such as save, a seat
+    such as the reader) says so beside its drop. Each TeX command written with one backslash is kept whole
+    (`tex.repair`)."""
+    obj, problem = first_object(tex.repair(text))
     if obj is None:
         return None, [problem or "the reply holds no JSON object"]
     errors = []
-    moves = [key for key in MOVE_KINDS if key in obj]
+    kinds = MOVE_KINDS if on else tuple(kind for kind in MOVE_KINDS if kind != "connect")
+    moves = [key for key in kinds if key in obj]
     if len(moves) != 1:
         carried = f"it carried {moves or 'none'}" + (f" ({problem})" if problem else "")
-        errors.append(f"the reply must carry exactly one move of {', '.join(MOVE_KINDS)}; {carried}")
-    extra = [key for key in obj if key not in MOVE_KINDS and key != "state"]
+        errors.append(f"the reply must carry exactly one move of {', '.join(kinds)}; {carried}")
+    extra = [key for key in obj if key not in kinds and key != "state"]
     if extra:
         errors.append(f"the reply carries one move and state only; drop {', '.join(map(repr, extra))}")
-        errors += [error for key in extra if any(n.fired_by == graph.RUNTIME for n in graph.named(key))
-                   for error in graph.firing_errors([key])]
+        errors += [error for key in extra if graph.runtime_only(key) for error in graph.firing_errors([key])]
     standing, open_items, state_errors = _decode_state("state" in obj, obj.get("state"))
     errors += state_errors
     reply = None
     if len(moves) == 1:
-        reply, move_errors = _decode_one(moves[0], obj[moves[0]], task, open_items)
+        reply, move_errors = _decode_one(moves[0], obj[moves[0]], task, open_items, on)
+        if on:
+            move_errors = connectors_node.move_errors(moves[0], task) + move_errors
+            if moves[0] == "reply" and state_open(task) and reply.fire == ["worker"]:
+                move_errors.append("an order is open: a reply names a question of the order")
         errors += move_errors + graph.firing_errors(reply.fire)
     if errors or reply is None:
         return None, errors
@@ -530,7 +673,7 @@ def decode_move(text: str, task: Task) -> tuple[MoveReply | None, list[str]]:
 
 def no_progress(last_standing: str, standing: str) -> bool:
     """a reply makes no progress when its `standing` is byte-identical to the last accepted
-    move's (the record's `standing`). Pure; what follows (returned once, then `no_progress` asked) is the loop's."""
+    move's (the record's `standing`). Pure; what follows (returned once, then `no_progress` asked) is the beat's."""
     return standing == last_standing
 
 
@@ -553,18 +696,18 @@ def _receipt(res: RunResult, timeout: int) -> tuple[dict | None, list[str]]:
 
 @dataclass
 class Reply:
-    """One thinker call's outcome: the decoded `move`, exactly one of the five plus its `state`, or why there is none.
+    """One thinker call's outcome: the decoded `move`, exactly one of the six plus its `state`, or why there is none.
 
-    `unchanged` is set beside the move when its `standing` is byte-identical to the record's (`no_progress`): the loop
+    `unchanged` is set beside the move when its `standing` is byte-identical to the record's (`no_progress`): the beat
     does not act on it, and no reader is paid to admit it. `question` is set instead when the reply was invalid twice:
     the runtime's question, never the thinker's (its answer never reaches the seat). `stop` is set instead when a retry
     was due but the session had less left than the call floor; `errors` then carries what the rejected answer got
     wrong. `ceiling` is set instead when a call's receipt confirms it reached its dollar cap: the call, its effective
     cap, the constraint that bound it (`per_call_limit` or `task_budget`) and its charge. That call is never retried.
     `unreceipted` is set instead when a call left no receipt (timed out, or no JSON object on stdout): what went wrong,
-    in one line. That call is never retried either; its spend is UNKNOWN and the loop holds paid work on it (ruled
+    in one line. That call is never retried either; its spend is UNKNOWN and the beat holds paid work on it (ruled
     2026-10-11). `thoughts` is set beside a move: how many of the operator's thoughts the call's message carried, counted as it
-    was built, so the loop can tell a think that landed during the call.
+    was built, so the beat can tell a think that landed during the call.
     """
 
     move: MoveReply | None = None
@@ -599,7 +742,7 @@ def next_move(task: Task, caps: Caps, root: Root, runner: Runner, charge: Charge
     replies. A call that leaves no receipt is not retried (`Reply.unreceipted`).
 
     A reply whose `standing` is the record's own (`no_progress`) is returned at once, marked `unchanged`: what follows
-    is the loop's (decision 4). With `admit` (the loop binds the gate in `auto`), a `task` move's branches pass the
+    is the beat's (decision 4). With `admit` (the beat binds the gate in `auto`), a `task` move's branches pass the
     gate before the move is returned: a refusal line is a correctable error on the same retry path as a bad path, and
     nothing else of the reader's exchange reaches this seat.
 
@@ -615,8 +758,14 @@ def next_move(task: Task, caps: Caps, root: Root, runner: Runner, charge: Charge
     notes = pending_notes(root, task.id)
     with LOCK:  # counted under the lock a console think lands under: the thoughts the message carries, no more
         seen = len(task.thoughts)
-        message = json.dumps(thinker_message(task, caps, notes, load_operator(root).as_message(),
-                                             memory.recall(root, task.project, task.id)), indent=2)
+        operator = load_operator(root)
+        turned_on = connectors_node.on(root)
+        shown = store.seat_view(root, task)  # the files folder is granted exactly when the message lists a file
+        message = json.dumps(thinker_message(task, caps, notes, operator.as_message(),
+                                             memory.recall(root, task.project, task.id), root.doctrine_dir,
+                                             operator.map, connectors_node.message_view(root, task), shown),
+                             indent=2)
+    folders = connectors_node.folders(root) if turned_on else []
     session, cost, errors, raw = (task.director_session if warm(task) else None), 0.0, [], ""
     for attempt in range(2):
         stdin = message
@@ -630,7 +779,7 @@ def next_move(task: Task, caps: Caps, root: Root, runner: Runner, charge: Charge
         call = record = None
         bound, left = cap_bound(caps.director_call_usd, task, clip, cost), usd_left(task, clip, cost)
         try:
-            call = argv(task, clip, root, cost, session)
+            call = argv(task, clip, root, cost, session, files=bool(shown), folders=folders)
             record = budget.open_call(task, "director", attempt + 1, charged_cap(call), stdin)
             save(root, task)
             res = runner(call, stdin, seat, caps.director_wall_seconds)
@@ -645,11 +794,11 @@ def next_move(task: Task, caps: Caps, root: Root, runner: Runner, charge: Charge
             charged = charged_cap(call)
         else:  # a resumed session's receipt is cumulative: this call is charged what it added
             charged, before = budget.call_cost(task, receipt, record)
-            task.director_called_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
+            task.director_called_at = datetime.now(UTC).isoformat(timespec="seconds")
         cost += charged
         budget.resolve(record, charged, receipt, timed_out=res.timed_out, before=before)
         save(root, task)
-        if receipt is None:  # no receipt: never retried, the loop holds paid work on the record's UNKNOWN spend
+        if receipt is None:  # no receipt: never retried, the beat holds paid work on the record's UNKNOWN spend
             return Reply(unreceipted=errors[0], errors=errors, cost_usd=cost, session_id=session, raw=res.stdout[-2000:])
         if isinstance(receipt.get("session_id"), str):
             session = receipt["session_id"]
@@ -660,7 +809,7 @@ def next_move(task: Task, caps: Caps, root: Root, runner: Runner, charge: Charge
                        "charged_usd": charged, "subtype": budget.CAP_HIT}
             return Reply(ceiling=ceiling, errors=errors, cost_usd=cost, session_id=session, raw=raw)
         if not errors:
-            move, errors = decode_move(raw, task)
+            move, errors = decode_move(raw, task, turned_on)
             if move is not None and no_progress(task.standing, move.standing):
                 return Reply(move=move, unchanged=True, cost_usd=cost, session_id=session, raw=raw, thoughts=seen)
             if move is not None and move.units and admit is not None:

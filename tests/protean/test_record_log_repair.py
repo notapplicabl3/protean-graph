@@ -15,7 +15,7 @@ import json
 
 import pytest
 
-from protean import loop, state
+from protean import beat, state
 from protean.graph import console, history
 from protean.graph.budget import Caps
 from protean.state import Root, Task, load, save, set_current
@@ -89,7 +89,7 @@ def test_f3_repro_a_failed_log_append_after_the_commit_is_written_once_by_the_re
     broken_log.on = False
     saved = load(root, TASK_ID)
     (entry,) = saved.requests
-    assert task.requests == saved.requests  # the canonical record and the loop's copy agree
+    assert task.requests == saved.requests  # the canonical record and the beat's copy agree
     assert _events(root, entry.request_id) == []
     assert _post(root, path, body) == (200, {"ok": True, "event": entry.event, "replayed": True})
     assert _events(root, entry.request_id) == [entry.event]  # the original event, once, nothing applied again
@@ -97,7 +97,7 @@ def test_f3_repro_a_failed_log_append_after_the_commit_is_written_once_by_the_re
     after, ops = _files(root), desk.ops
     assert _post(root, path, body) == (200, {"ok": True, "event": entry.event, "replayed": True})
     assert _files(root) == after and desk.ops == ops  # a normal replay changes, saves and logs nothing
-    assert ops == 1  # the landed operation woke the loop once; neither replay did
+    assert ops == 1  # the landed operation woke the beat once; neither replay did
     if body.get("id"):
         assert [q.status for q in saved.questions] == ["open", "answered"]
     else:
@@ -133,15 +133,15 @@ def test_f3_repro_offline_a_failed_append_after_the_save_is_written_by_the_offli
     body = {"text": "offline once", "decide": True, "request_id": "r-off"}
     broken_log.on = True
     with pytest.raises(OSError):
-        loop.offline_op(root, Caps(), "think", dict(body))
+        beat.offline_op(root, Caps(), "think", dict(body))
     broken_log.on = False
     saved = load(root, TASK_ID)
     (entry,) = saved.requests
     assert _events(root, "r-off") == []
-    assert loop.offline_op(root, Caps(), "think", dict(body)) == entry.event
+    assert beat.offline_op(root, Caps(), "think", dict(body)) == entry.event
     assert _events(root, "r-off") == [entry.event]
     before = _files(root)
-    assert loop.offline_op(root, Caps(), "think", dict(body)) == entry.event
+    assert beat.offline_op(root, Caps(), "think", dict(body)) == entry.event
     assert _files(root) == before
     assert load(root, TASK_ID) == saved and len(saved.thoughts) == 1 and len(saved.decided) == 1
 

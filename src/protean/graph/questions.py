@@ -1,14 +1,14 @@
 """The runtime-questions node: the runtime's own exchanges with the operator, floating beside the ring.
 
 Deterministic and model-free. It is attached to the console on one side (the question is emitted there, the answer
-lands there) and to the runtime on the other (the loop calls these functions and acts on what they return); it has no
+lands there) and to the runtime on the other (the beat calls these functions and acts on what they return); it has no
 edge to the director. A runtime question or its answer never becomes a `to_director` note, and this module never
 depends on `graph/director.py`. The reasons: `unknown_spend`, `cap_hit`, `invalid_plan`, `no_progress`, `stale_tip`,
 `reader_cap` (`done_refused` only on goal-mode records, which load and are never resumed as sessions). Spend that reaches the
-session's allowance is no question: it is the ceiling stop (`loop._book`, `loop.ceiling`), which only `extend` clears.
+session's allowance is no question: it is the ceiling stop (`beat._book`, `beat.ceiling`), which only `extend` clears.
 
 `ask` is the one place any question is opened, the director's own included: that is bookkeeping in `task.json`; the
-director's questions and their answers stay the director's (`loop._deliver`).
+director's questions and their answers stay the director's (`beat._deliver`).
 """
 
 from __future__ import annotations
@@ -116,10 +116,10 @@ def no_progress(root: Root, task: Task) -> str:
 
 
 def stale_tip(root: Root, task: Task, unit: Unit, found: str, ref: str) -> None:
-    """`task/<id>` was moved outside the loop: hold the task on a runtime question, once."""
+    """`task/<id>` was moved outside the beat: hold the task on a runtime question, once."""
     if any(q.reason == "stale_tip" for q in state.open_questions(task)):
         return
-    question = (f"task/{task.id} was moved outside the loop: it should be at {task.accepted} "
+    question = (f"task/{task.id} was moved outside the beat: it should be at {task.accepted} "
                 f"(the accepted tip before {unit.id}) but is {found[:12]}. Reset it with "
                 f"`git update-ref {ref} {task.accepted}` in {task.workspace}, then any answer retries "
                 "(or `protean resume` after a park); `protean resume --abandon` closes the task.")

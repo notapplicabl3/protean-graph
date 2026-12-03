@@ -8,7 +8,6 @@ import re
 import pytest
 
 from protean.cli import DEFAULT_BRAIN
-from protean.dry import REPO
 from protean.graph.budget import Caps, cost_of, load_caps, stop_reason
 from protean.state import Root, Task, from_json, to_json
 

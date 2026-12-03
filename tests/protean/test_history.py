@@ -28,7 +28,7 @@ from protean.graph.budget import Caps
 from protean.state import Root, Task, save
 
 TASK_ID = "task-20261026T130000"
-CAPABILITIES = ["request_id", "history", "stream_offsets", "walk"]
+CAPABILITIES = ["request_id", "history", "stream_offsets", "walk", "beat", "files"]  # `files`: 2026-11-18
 
 
 class Surface:
@@ -308,7 +308,8 @@ def test_the_lobby_answers_task_as_session_does_and_reads_an_ended_session(root:
             status, raw = side.call("GET", path)
             assert (status, json.loads(raw)["ok"]) == (code, False), path
         status, raw = side.call("GET", "/sessions")
-        assert status == 200 and json.loads(raw)["capabilities"] == ["history"]
+        # The written list is in test_lobby.py (test_sessions_lists_memory_among_the_lobby_s_capabilities).
+        assert status == 200 and json.loads(raw)["capabilities"] == list(lobby.CAPABILITIES)
     finally:
         desk.close()
 
@@ -471,8 +472,9 @@ def test_capabilities_are_advertised_on_the_snapshot_and_the_lobby(root: Root):
         assert side.snapshot()["capabilities"] == CAPABILITIES
         status, raw = side.call("GET", "/sessions")
         listed = json.loads(raw)
-        assert status == 200 and listed["capabilities"] == ["history"] and [s["task"] for s in listed["sessions"]] == [
-            TASK_ID]
+        # The written list is in test_lobby.py (test_sessions_lists_memory_among_the_lobby_s_capabilities).
+        assert status == 200 and listed["capabilities"] == list(lobby.CAPABILITIES) and [
+            s["task"] for s in listed["sessions"]] == [TASK_ID]
     finally:
         desk.close()
     assert not os.path.exists(root.lobby_file)

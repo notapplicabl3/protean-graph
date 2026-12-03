@@ -22,12 +22,12 @@ from collections.abc import Collection
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from protean.state import Predicate, Unit
+from protean.state import Predicate, Root, Unit
 
 PREDICATE_KINDS: dict[str, tuple[frozenset[str], frozenset[str]]] = {
     "file_exists": (frozenset({"path"}), frozenset()),
     "file_contains": (frozenset({"path", "text"}), frozenset()),
-    "exit_code": (frozenset({"code"}), frozenset()),  # still decodes for old records; the loop requires exit 0 before grading
+    "exit_code": (frozenset({"code"}), frozenset()),  # still decodes for old records; the beat requires exit 0 before grading
     "command": (frozenset({"cmd"}), frozenset({"expect_exit"})),
 }
 INT_ARGS = frozenset({"code", "expect_exit"})
@@ -102,10 +102,24 @@ class Verdict:
     notes: dict[str, str] = field(default_factory=dict)
 
 
+def child_drops() -> tuple[str, ...]:
+    """The environment names that no child of the brain gets: each connector's secret names
+    (`connectors.child_drops`), whether the connector is on or off. A shell may export one."""
+    from protean.graph import connectors  # the node imports this module: it is read here, at the call
+    return connectors.child_drops()
+
+
+def child_env() -> dict[str, str]:
+    """The environment of every child process the brain starts (a seat, a check command, git): the inherited one less
+    `child_drops`. The brain reads a connector's secret only from its file, never from such a variable."""
+    drops = child_drops()
+    return {name: value for name, value in os.environ.items() if name not in drops}
+
+
 def git_env() -> dict[str, str]:
-    """The environment for brain-side git: the inherited one, with replace objects ignored (`git replace` in a clone
-    never substitutes what the brain reads) and the system config skipped."""
-    return {**os.environ, "GIT_NO_REPLACE_OBJECTS": "1", "GIT_CONFIG_NOSYSTEM": "1"}
+    """The environment for brain-side git: the inherited one (`child_env`), with replace objects ignored (`git replace`
+    in a clone never substitutes what the brain reads) and the system config skipped."""
+    return {**child_env(), "GIT_NO_REPLACE_OBJECTS": "1", "GIT_CONFIG_NOSYSTEM": "1"}
 
 
 def _git(clone: Path, *args: str) -> tuple[bytes | None, str]:
@@ -212,8 +226,9 @@ def _exit_code(exit_code: int | None, args: dict) -> tuple[bool | None, str]:
 
 
 def _command_env() -> dict[str, str]:
-    """The inherited environment without `ANTHROPIC_*` or `CLAUDE_*` variables, the refusing shim first on PATH."""
-    env = {name: value for name, value in os.environ.items() if not name.startswith(("ANTHROPIC_", "CLAUDE_"))}
+    """The inherited environment (`child_env`) without `ANTHROPIC_*` or `CLAUDE_*` variables, the refusing shim first
+    on PATH."""
+    env = {name: value for name, value in child_env().items() if not name.startswith(("ANTHROPIC_", "CLAUDE_"))}
     env["PATH"] = f"{SHIM_DIR}{os.pathsep}{os.environ.get('PATH', '')}"
     return env
 
@@ -270,7 +285,8 @@ def read_deny(console_file: Path | None) -> str:
     """The clauses that deny reading the task's console file (its token operates the run) and the root's lobby file
     beside it (`state/lobby.json`: its token starts and resumes sessions — paid work — so an editor must never read
     it either): shared by the editor's profile and a check command's, since code the editor wrote runs under the
-    second. Empty without a path."""
+    second. Each secret file of a connector that is on too (`connectors.secrets`: a token that opens paid orders), by
+    the name the profile gives and by its real path. Empty without a path."""
     if console_file is None:
         return ""
     lobby_file = console_file.parent.parent / "lobby.json"  # <root>/state/<task>/console.json → <root>/state/lobby.json
@@ -281,6 +297,10 @@ def read_deny(console_file: Path | None) -> str:
         # the rename (audit 2026-10-23, C3).
         clauses.append(f"(deny file-read* (literal {quoted(str(path))}))")
         clauses.append(f"(deny file-read* (regex {regex_quoted(temp_pattern(path))}))")
+    from protean.graph import connectors  # the node imports this module: it is read here, at the call
+    for secret in connectors.secrets(Root(console_file.parent.parent.parent)):  # <root>/state/<task>/console.json
+        for path in dict.fromkeys((secret, os.path.realpath(secret))):
+            clauses.append(f"(deny file-read* (literal {quoted(path)}))")
     return " ".join(clauses)
 
 

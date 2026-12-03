@@ -16,7 +16,7 @@ from pathlib import Path
 
 import pytest
 
-from protean import cli, loop, state
+from protean import beat, cli, state
 from protean.dry import ScriptedRunner, make_workspace
 from protean.graph import console, worker
 from protean.graph.budget import Caps
@@ -98,7 +98,7 @@ def _run(env: tuple[Root, Path], scripted: ScriptedRunner, script, unattended: f
             stream.close()
 
     thread, seen = _in_client_thread(body)
-    task = loop.run("g", workspace, root, Caps(), _held_first(scripted, ready, in_call), unattended=unattended)
+    task = beat.run("g", workspace, root, Caps(), _held_first(scripted, ready, in_call), unattended=unattended)
     thread.join(15)
     assert "error" not in seen, repr(seen.get("error"))
     return task, seen
@@ -113,7 +113,7 @@ def test_in_hold_a_plan_and_a_retry_each_wait_for_approve_which_releases_exactly
 
     def script(client: Client, stream: Stream, seen: dict) -> None:
         stream.wait_for(lambda line: line.get("event") == "held" and line["kind"] == "plan")
-        time.sleep(0.3)  # the loop waits at the boundary: no worker call while the plan is held
+        time.sleep(0.3)  # the beat waits at the boundary: no worker call while the plan is held
         seen["plan_held"] = (client.call("GET", "/snapshot")[1], _worker_calls(scripted), load(root, state.current(root).id))
         seen["approve_plan"] = client.call("POST", "/approve", {})
         seen["approve_again"] = client.call("POST", "/approve", {})  # exactly one: nothing else is held
@@ -146,7 +146,7 @@ def test_in_hold_a_plan_and_a_retry_each_wait_for_approve_which_releases_exactly
 def test_in_auto_nothing_waits(env: tuple[Root, Path]):
     root, workspace = env
     scripted = ScriptedRunner([_reply({"task": [U1]}), _reply({"rest": True})], [FAIL1, PASS1])
-    task = loop.run("g", workspace, root, Caps(), scripted, unattended=0.0, notify=None)  # no client: a wait would park
+    task = beat.run("g", workspace, root, Caps(), scripted, unattended=0.0, notify=None)  # no client: a wait would park
     assert (task.terminal, task.mode, task.held, _worker_calls(scripted)) == ("interrupted", "auto", None, 2)
     logged = [e["event"] for e in state.read_log(root, task.id)]
     assert not set(logged) & {"held", "approve", "approved", "returned"}
@@ -267,11 +267,11 @@ def test_unattended_a_held_plan_parks_and_ctl_approve_offline_then_resume_releas
         ready.set()
 
     thread, seen = _in_client_thread(switch)
-    task = loop.run("g", workspace, root, Caps(), _held_first(scripted, ready), unattended=0.0, notify=None)
+    task = beat.run("g", workspace, root, Caps(), _held_first(scripted, ready), unattended=0.0, notify=None)
     thread.join(10)
     assert "error" not in seen, repr(seen.get("error"))
     assert task.terminal == "interrupted" and task.held.kind == "plan" and task.units == []
-    assert loop.terminal_line(root, task) == (
+    assert beat.terminal_line(root, task) == (
         "terminal: interrupted — held plan (u-1): `protean ctl approve` releases it "
         "(`protean ctl think <text>` returns it to the thinker), then `protean resume`")
     assert [(e["hold"], e["on"]) for e in _events(root, task.id, "parked")] == [("held", "plan")]
@@ -310,7 +310,7 @@ def test_mode_and_approve_need_the_token_are_checked_and_land_in_task_json(env: 
         assert status == 200 and load(root, task.id).mode == "hold" and desk.task.mode == "hold"
         assert {k: payload["event"][k] for k in ("event", "actor", "live", "mode", "was")} == {
             "event": "mode", "actor": "console", "live": True, "mode": "hold", "was": "auto"}
-        with state.LOCK:  # what the loop does when a plan is held: saved first, then logged
+        with state.LOCK:  # what the beat does when a plan is held: saved first, then logged
             task.held = Held(kind="plan", units=[Unit("u-1", "write a.txt", [Predicate("file_exists", {"path": "a.txt"})])])
             save(root, task)
         snap = client.call("GET", "/snapshot")[1]

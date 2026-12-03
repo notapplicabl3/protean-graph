@@ -9,3 +9,5 @@ brain/protean/operator.json
 brain/protean/state/
 brain/protean/mailbox/
 brain/protean/workspaces/
+# the brain's memory of each project: one line per rest, park or close of a session
+brain/protean/memory/

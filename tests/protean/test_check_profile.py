@@ -12,9 +12,9 @@ import json
 import subprocess
 from pathlib import Path
 
+from protean.dry import make_workspace
 from protean.graph import console, grade, worker
 from protean.graph.budget import Caps
-from protean.dry import make_workspace
 from protean.state import Predicate, Root, Task, Unit, save, set_current
 
 

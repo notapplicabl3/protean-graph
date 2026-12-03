@@ -17,7 +17,7 @@ from pathlib import Path
 
 import pytest
 
-from protean import loop, state
+from protean import beat, state
 from protean.graph import console
 from protean.graph.budget import Caps
 from protean.state import Root, Task, load, save, set_current
@@ -47,7 +47,7 @@ def _post(root: Root, path: str, body: dict) -> tuple[int, dict]:
 
 @pytest.fixture
 def live(root: Root):
-    """A console served for the seeded session, no loop running; `stop` and `close` record their interrupt."""
+    """A console served for the seeded session, no beat running; `stop` and `close` record their interrupt."""
     task = _seeded(root)
     stops: list[bool] = []
     with console.serve(root, task, Caps(), interrupt=lambda: stops.append(True)) as desk:
@@ -55,7 +55,7 @@ def live(root: Root):
 
 
 def test_a_think_with_a_request_id_lands_once_and_records_the_ledger_in_the_same_save(live, monkeypatch):
-    root, task, desk = live
+    root, task, _desk = live
     written: list[dict] = []
     real_write = state._write_atomic
 
@@ -80,7 +80,7 @@ def test_a_think_with_a_request_id_lands_once_and_records_the_ledger_in_the_same
     assert [{k: v for k, v in e.items() if k != "ts"} for e in logged] == [event]
     snap = console.request(root, TASK_ID, "GET", "/snapshot")[1]
     assert snap["thoughts"][0]["request_id"] == "r-1"
-    assert task.requests == load(root, TASK_ID).requests  # the loop's copy holds the ledger too
+    assert task.requests == load(root, TASK_ID).requests  # the beat's copy holds the ledger too
 
 
 def test_a_replay_returns_the_original_event_and_saves_logs_and_changes_nothing(live):
@@ -111,7 +111,7 @@ def test_the_same_id_with_another_payload_or_operation_is_refused_and_nothing_ch
 
 @pytest.mark.parametrize("rid", ["", "x" * 65, "a b", "a/b", "é", "r-1\n", 5, None, True, ["r-1"]])
 def test_a_malformed_request_id_is_a_400_and_nothing_changes(live, rid):
-    root, task, desk = live
+    root, task, _desk = live
     before = _files(root)
     status, payload = _post(root, "/think", {"text": "use tabs", "request_id": rid})
     assert status == 400 and "request_id" in payload["error"]
@@ -127,7 +127,7 @@ def test_the_longest_id_and_every_allowed_character_are_accepted(live):
 
 
 def test_the_replay_check_runs_before_every_state_check_and_an_answer_is_never_released_twice(live):
-    root, task, desk = live
+    root, _task, desk = live
     status, first = _post(root, "/answer", {"id": "q2", "text": "yes", "request_id": "a-1"})
     assert status == 200 and first["event"]["request_id"] == "a-1"
     before, ops = _files(root), desk.ops
@@ -144,7 +144,7 @@ def test_the_replay_check_runs_before_every_state_check_and_an_answer_is_never_r
 
 
 def test_refusals_and_failures_are_never_recorded(live, monkeypatch):
-    root, task, desk = live
+    root, task, _desk = live
     assert _post(root, "/answer", {"id": "q7", "text": "x", "request_id": "a-1"})[0] == 404
     assert _post(root, "/answer", {"id": "q2", "text": "maybe", "request_id": "a-1"})[0] == 409
     assert _post(root, "/think", {"text": "  ", "request_id": "a-1"})[0] == 400
@@ -208,7 +208,7 @@ def test_a_replay_works_after_the_record_reloads_from_disk(root: Root):
         assert desk.ops == 0
     assert _files(root) == before and len(reloaded.decided) == 1
     # Offline, the live record's id replays too: the original event, `live: true` and all.
-    assert loop.offline_op(root, Caps(), "think", {"text": "use tabs", "decide": True, "request_id": "r-1"}) == \
+    assert beat.offline_op(root, Caps(), "think", {"text": "use tabs", "decide": True, "request_id": "r-1"}) == \
         first["event"]
     assert _files(root) == before
 
@@ -217,7 +217,7 @@ def test_the_offline_path_follows_the_same_rules(root: Root):
     _seeded(root)
     body = {"id": "q1", "text": "a.txt", "request_id": "a-1"}
     sent = copy.deepcopy(body)
-    event = loop.offline_op(root, Caps(), "answer", body)
+    event = beat.offline_op(root, Caps(), "answer", body)
     assert body == sent
     assert event == {"event": "answer", "actor": "console", "live": False, "id": "q1", "asker": "director",
                      "reason": "question", "text": "a.txt", "request_id": "a-1"}
@@ -225,13 +225,13 @@ def test_the_offline_path_follows_the_same_rules(root: Root):
     assert [(r.request_id, r.op, r.payload, r.event) for r in saved.requests] == [
         ("a-1", "answer", {"id": "q1", "text": "a.txt"}, event)]
     before = _files(root)
-    assert loop.offline_op(root, Caps(), "answer", dict(sent)) == event  # replayed: q1 is no longer open
+    assert beat.offline_op(root, Caps(), "answer", dict(sent)) == event  # replayed: q1 is no longer open
     assert _files(root) == before
     with pytest.raises(console.Refused) as refused:
-        loop.offline_op(root, Caps(), "answer", {"id": "q1", "text": "b.txt", "request_id": "a-1"})
+        beat.offline_op(root, Caps(), "answer", {"id": "q1", "text": "b.txt", "request_id": "a-1"})
     assert (refused.value.status, str(refused.value)) == (409, "request_id a-1 was used for another operation")
     with pytest.raises(console.Refused) as refused:
-        loop.offline_op(root, Caps(), "think", {"text": "t", "request_id": "bad id"})
+        beat.offline_op(root, Caps(), "think", {"text": "t", "request_id": "bad id"})
     assert refused.value.status == 400
     assert _files(root) == before
 

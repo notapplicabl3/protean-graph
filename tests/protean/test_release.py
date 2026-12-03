@@ -16,7 +16,7 @@ from pathlib import Path
 
 import pytest
 
-from protean import loop, state
+from protean import beat, state
 from protean.dry import ScriptedRunner, make_workspace
 from protean.graph import console, director
 from protean.graph.budget import Caps
@@ -101,7 +101,7 @@ def _events(root: Root, name: str) -> list[dict]:
 
 def _set_mode(task: Task, mode: str):
     def flip() -> None:
-        with state.LOCK:  # what the console's `mode` operation does to the loop's copy
+        with state.LOCK:  # what the console's `mode` operation does to the beat's copy
             task.mode = mode
     return flip
 
@@ -116,9 +116,9 @@ def test_hold_to_auto_during_the_director_call_admits_the_branch_with_one_reader
     task.mode = HOLD
     runner = Effect(ScriptedRunner([_reply({"task": [BRANCH]})], [W_RENAME], [YES]), "director",
                     _set_mode(task, AUTO))
-    loop.run_tick(task, Caps(), root, runner)
+    beat.run_tick(task, Caps(), root, runner)
     entered_after_tick_1 = [u.id for u in task.units]
-    loop.run_tick(task, Caps(), root, runner)
+    beat.run_tick(task, Caps(), root, runner)
     assert runner.seats() == ["director", "reader", "worker"]  # exactly one reader call, before the unit's worker
     assert entered_after_tick_1 == ["u-1"]  # the plan did not enter with the reply: it was held for admission
     assert len(_events(root, "branch_admitted")) == 1 and task.units[1].status == "passed"
@@ -128,10 +128,10 @@ def test_auto_to_hold_during_the_director_call_pays_the_reader_once(accepted: tu
     root, task = accepted
     runner = Effect(ScriptedRunner([_reply({"task": [BRANCH]})], [W_RENAME], [YES, YES]), "director",
                     _set_mode(task, HOLD))
-    loop.run_tick(task, Caps(), root, runner)  # admitted inside the call; the operator switched to hold meanwhile: held
+    beat.run_tick(task, Caps(), root, runner)  # admitted inside the call; the operator switched to hold meanwhile: held
     assert task.held is not None and task.held.kind == PLAN and [u.id for u in task.units] == ["u-1"]
     console.apply(task, Caps(), "approve", {}, False)
-    loop.run_tick(task, Caps(), root, runner)
+    beat.run_tick(task, Caps(), root, runner)
     assert runner.seats() == ["director", "reader", "worker"]  # one reader call in total
     assert len(_events(root, "branch_admitted")) == 1 and [u.id for u in task.units] == ["u-1", "u-2"]
 
@@ -152,11 +152,11 @@ def test_an_approved_held_plan_at_a_ceiling_makes_no_call_stays_held_and_is_rele
     task.mode, task.held = HOLD, Held(kind=PLAN, units=[_branch_unit()], approved=True)
     save(root, task)
     runner = ScriptedRunner([_reply({"rest": True})], [W_RENAME], [YES])
-    loop.run_tick(task, Caps(), root, runner)
+    beat.run_tick(task, Caps(), root, runner)
     assert (runner.calls, task.terminal, task.stop_reason) == ([], "stopped", reason)
     assert task.held is not None and task.held.approved and [u.id for u in task.units] == ["u-1"]
     assert _events(root, "branch_refused") == [] and _events(root, "approved") == []
-    task = loop.resume(root, Caps(), runner, unattended=0.0, notify=None, **extend)
+    task = beat.resume(root, Caps(), runner, unattended=0.0, notify=None, **extend)
     assert [ScriptedRunner.seat(argv) for argv, _, _, _ in runner.calls] == ["reader", "worker", "director"]
     assert (task.terminal, task.awaiting_thought) == ("interrupted", True)
     assert [(e["kind"], e["by"]) for e in _events(root, "approved")] == [("plan", "approve")]
@@ -165,19 +165,19 @@ def test_an_approved_held_plan_at_a_ceiling_makes_no_call_stays_held_and_is_rele
 def test_the_call_floor_reached_between_two_admission_calls_keeps_the_plan_held(accepted: tuple[Root, Task]):
     root, task = accepted
     task.mode = HOLD
-    from protean.state import Call  # noqa: PLC0415 — 2026-10-20: the reader's own budget gates its calls, not the
+    from protean.state import Call  # 2026-10-20: the reader's own budget gates its calls, not the
     # allowance; $6.00 spent leaves $1.00, and the first reader call ($0.65) leaves less than the floor
     task.calls.append(Call(id="c-r", seat="reader", attempt=1, cap_usd=3.0, outcome="ok", charge_usd=6.0, booked=True))
     task.held = Held(kind=PLAN, units=[_branch_unit("u-2"), _branch_unit("u-3")], approved=True)
     save(root, task)
     costly = {**YES, "total_cost_usd": 0.65}
     runner = ScriptedRunner([], [], [costly])
-    loop._release_plan(task, Caps(), root, runner, lambda line: None)
+    beat._release_plan(task, Caps(), root, runner, lambda line: None)
     assert len(runner.calls) == 1 and task.held is not None and task.held.approved
     assert [u.id for u in task.held.units] == ["u-2", "u-3"] and [u.id for u in task.units] == ["u-1"]
     assert all("to_director" not in e for e in _events(root, "branch_refused"))
-    from protean.runner import floor_reason  # noqa: PLC0415
-    assert loop.ceiling(task, Caps()) is None  # the session is at no ceiling: the reader's spend is not counted
+    from protean.runner import floor_reason
+    assert beat.ceiling(task, Caps()) is None  # the session is at no ceiling: the reader's spend is not counted
     assert floor_reason(task, Caps(), reader=True) == "reader_max_usd: remaining $0.35 below the $0.50 call floor"
 
 
@@ -196,7 +196,7 @@ def test_a_released_plan_s_reader_leaving_no_receipt_ends_the_tick_before_any_ot
     write_c = {"write": {"c.txt": "c\n"}, "commit": True, "exit_code": 0, "result": "wrote c.txt",
                "total_cost_usd": 0.1}
     runner = ScriptedRunner([], [write_c], [{"timed_out": True}])
-    loop.run_tick(task, Caps(), root, runner)
+    beat.run_tick(task, Caps(), root, runner)
     assert [ScriptedRunner.seat(argv) for argv, _, _, _ in runner.calls] == ["reader"]  # no worker after it
     (asked,) = state.open_questions(task)
     assert asked.reason == "unknown_spend" and task.held is not None and task.held.approved
@@ -216,7 +216,7 @@ def test_a_think_during_a_released_plans_admission_call_returns_it_to_the_thinke
             console.apply(task, Caps(), "think", {"text": "keep stats.py"}, True)
 
     runner = Effect(ScriptedRunner([_reply({"ask": "rename or keep?"})], [W_RENAME], [YES]), "reader", think)
-    loop.run_tick(task, Caps(), root, runner)
+    beat.run_tick(task, Caps(), root, runner)
     assert [u.id for u in task.units] == ["u-1"] and task.held is None
     (returned,) = _events(root, "returned")
     assert (returned["kind"], returned["units"], returned["thoughts"]) == ("plan", ["u-2"], 1)

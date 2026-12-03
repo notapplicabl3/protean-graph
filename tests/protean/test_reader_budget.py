@@ -16,7 +16,7 @@ from protean.state import Predicate, Root, Task, Unit
 
 
 def _booked(task: Task, seat: str, usd: float, cap: float = 10.0) -> None:
-    """One resolved, booked call of `seat` that spent `usd`, through the same functions the loop uses."""
+    """One resolved, booked call of `seat` that spent `usd`, through the same functions the beat uses."""
     call = budget.open_call(task, seat, 1, cap, None)
     budget.resolve(call, usd, {"type": "result", "is_error": False, "total_cost_usd": usd})
     budget.book(task, call)

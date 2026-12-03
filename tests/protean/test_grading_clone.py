@@ -16,7 +16,7 @@ from pathlib import Path
 
 import pytest
 
-from protean import loop, state
+from protean import beat, state
 from protean.dry import make_workspace
 from protean.graph.budget import Caps
 from protean.runner import RunResult
@@ -62,7 +62,7 @@ def _tick(env: tuple[Root, Path], predicates: list[dict], action, accepted: str 
     task = Task(id=TASK_ID, goal="g", workspace=str(workspace), units=[unit], accepted=accepted)
     save(root, task)
     set_current(root, task.id)
-    loop.run_tick(task, Caps(), root, _acting(action))
+    beat.run_tick(task, Caps(), root, _acting(action))
     return task
 
 

@@ -8,10 +8,10 @@ from pathlib import Path
 
 import pytest
 
-from protean import loop
+from protean import beat
+from protean.dry import FIXTURES, ScriptedRunner, make_workspace, read_jsonl
 from protean.graph import director, worker
 from protean.graph.budget import Caps
-from protean.dry import FIXTURES, ScriptedRunner, make_workspace, read_jsonl
 from protean.runner import RunResult
 from protean.state import Predicate, Question, Root, Task, Unit, load, open_questions, save, set_current
 
@@ -46,7 +46,7 @@ def test_deps_runs_the_needed_units_first_and_the_dependent_sees_their_work(env:
     root, workspace = env
     main = _git(workspace, "rev-parse", "main")
     runner, lines = _scenario("deps"), []
-    task = loop.run("deps", workspace, root, Caps(), runner, echo=lines.append)
+    task = beat.run("deps", workspace, root, Caps(), runner, echo=lines.append)
     assert (task.terminal, task.awaiting_thought) == ("interrupted", True) and [m.kind for m in task.moves] == [
         "task", "rest"]
     assert [u.id for u in task.units] == ["u-3", "u-1", "u-2"] and task.moves[0].units == ["u-3", "u-1", "u-2"]
@@ -70,14 +70,14 @@ def test_deps_broken_fails_the_breaking_unit_and_leaves_the_accepted_tip(env: tu
     task = Task(id=TASK_ID, goal="g", workspace=str(workspace))
     save(root, task)
     set_current(root, task.id)
-    loop.run_tick(task, Caps(), root, runner)
-    loop.run_tick(task, Caps(), root, runner)
+    beat.run_tick(task, Caps(), root, runner)
+    beat.run_tick(task, Caps(), root, runner)
     u1, u2 = task.units
     assert (u1.status, u1.integrated) == ("passed", True)
     before = task.accepted
     assert before == u1.candidate == _git(workspace, "rev-parse", f"task/{task.id}")
     while task.terminal is None and not open_questions(task):
-        loop.run_tick(task, Caps(), root, runner)
+        beat.run_tick(task, Caps(), root, runner)
     assert (u2.status, u2.attempts, u2.integrated, u2.candidate) == ("failed", 2, False, None)
     assert "broke u-1 p1" in u2.summary
     assert task.accepted == before == _git(workspace, "rev-parse", f"task/{task.id}")
@@ -94,7 +94,7 @@ def test_deps_broken_fails_the_breaking_unit_and_leaves_the_accepted_tip(env: tu
 def test_deps_blocked_blocks_the_dependent_and_tells_the_director(env: tuple[Root, Path]):
     root, workspace = env
     runner = _scenario("deps-blocked")
-    task = loop.run("deps-blocked", workspace, root, Caps(), runner)
+    task = beat.run("deps-blocked", workspace, root, Caps(), runner)
     assert [(u.id, u.status) for u in task.units] == [("u-1", "failed"), ("u-2", "blocked")]
     assert _worker_units(runner) == ["u-1", "u-1"]
     (event,) = [e for e in director.read_log(root, task.id) if e["event"] == "blocked"]
@@ -118,7 +118,7 @@ def test_blocking_is_transitive_and_follows_a_goal_mode_descope(env: tuple[Root,
     set_current(root, task.id)
     runner = ScriptedRunner([_reply({"rest": True, "state": {"standing": "Three units are blocked.", "open": []}})],
                             [])
-    loop.run_tick(task, Caps(), root, runner)
+    beat.run_tick(task, Caps(), root, runner)
     assert [u.status for u in task.units] == ["failed", "blocked", "blocked", "descoped", "blocked"]
     assert _worker_units(runner) == [] and task.terminal is None
     later = "so it never runs. Give a new unit in a later task if its work is still wanted."
@@ -156,7 +156,7 @@ def test_a_tick_first_integrates_a_passed_unit_without_calling_anyone(env: tuple
     root, workspace = env
     task, base, candidate = _passed_not_integrated(root, workspace, move_ref, tick=100)
     runner = ScriptedRunner([], [])
-    loop.run_tick(task, Caps(), root, runner)
+    beat.run_tick(task, Caps(), root, runner)
     assert runner.calls == [] and task.terminal == "stopped"
     saved = load(root, task.id)
     assert (saved.accepted, saved.units[0].integrated, saved.units[0].status) == (candidate, True, "passed")
@@ -171,7 +171,7 @@ def test_resume_first_integrates_a_passed_unit_without_calling_anyone(env: tuple
     task, _, candidate = _passed_not_integrated(root, workspace, move_ref, terminal="interrupted",
                                                 questions=[Question("q1", "director", "q?", "question")])
     runner = ScriptedRunner([], [])
-    task = loop.resume(root, Caps(), runner)
+    task = beat.resume(root, Caps(), runner)
     assert runner.calls == [] and task.terminal == "interrupted"
     saved = load(root, task.id)
     assert (saved.accepted, saved.units[0].integrated) == (candidate, True)
@@ -182,7 +182,7 @@ def test_a_repaired_unit_is_never_worked_again_and_the_session_can_rest(env: tup
     root, workspace = env
     task, _, candidate = _passed_not_integrated(root, workspace, False)
     runner = ScriptedRunner([_reply({"rest": True, "state": {"standing": "a.txt is accepted.", "open": []}})], [])
-    task = loop.resume(root, Caps(), runner)
+    task = beat.resume(root, Caps(), runner)
     assert (task.terminal, task.awaiting_thought) == ("interrupted", True)
     assert _worker_units(runner) == [] and task.accepted == candidate
 
@@ -195,12 +195,12 @@ def _moved_elsewhere(root: Root, workspace: Path) -> tuple[Task, str, str, str]:
     return task, base, candidate, elsewhere
 
 
-# Review fix F2: a tip moved outside the loop parks the task on a question instead of raising.
+# Review fix F2: a tip moved outside the beat parks the task on a question instead of raising.
 def test_a_stale_accepted_tip_refuses_the_ref_move(env: tuple[Root, Path]):
     root, workspace = env
     task, base, _, elsewhere = _moved_elsewhere(root, workspace)
     runner = ScriptedRunner([], [])
-    loop.run_tick(task, Caps(), root, runner)
+    beat.run_tick(task, Caps(), root, runner)
     assert runner.calls == [] and task.terminal is None
     assert _git(workspace, "rev-parse", f"task/{TASK_ID}") == elsewhere
     saved = load(root, task.id)
@@ -208,17 +208,17 @@ def test_a_stale_accepted_tip_refuses_the_ref_move(env: tuple[Root, Path]):
     (held,) = open_questions(saved)
     assert (held.asker, held.reason, held.context) == ("runtime", "stale_tip", {"stale_tip": "u-1"})
     question = held.text
-    assert f"task/{TASK_ID} was moved outside the loop" in question and elsewhere[:12] in question and base in question
+    assert f"task/{TASK_ID} was moved outside the beat" in question and elsewhere[:12] in question and base in question
     assert "protean resume --abandon" in question
-    assert loop.resume(root, Caps(), runner).terminal == "interrupted" and runner.calls == []
+    assert beat.resume(root, Caps(), runner).terminal == "interrupted" and runner.calls == []
     assert load(root, task.id).units[0].integrated is False and len(load(root, task.id).questions) == 1
 
 
 def test_a_stale_tip_task_can_be_abandoned(env: tuple[Root, Path]):
     root, workspace = env
     task, _, _, elsewhere = _moved_elsewhere(root, workspace)
-    loop.run_tick(task, Caps(), root, ScriptedRunner([], []))
-    task = loop.resume(root, Caps(), ScriptedRunner([], []), abandon=True)
+    beat.run_tick(task, Caps(), root, ScriptedRunner([], []))
+    task = beat.resume(root, Caps(), ScriptedRunner([], []), abandon=True)
     assert (task.terminal, task.stop_reason) == ("stopped", "abandoned")
     assert [(q.status, q.disposition) for q in task.questions] == [("superseded", "abandoned")]
     assert _git(workspace, "rev-parse", f"task/{TASK_ID}") == elsewhere
@@ -227,10 +227,10 @@ def test_a_stale_tip_task_can_be_abandoned(env: tuple[Root, Path]):
 def test_a_restored_tip_lets_resume_integrate_and_continue(env: tuple[Root, Path]):
     root, workspace = env
     task, base, candidate, elsewhere = _moved_elsewhere(root, workspace)
-    loop.run_tick(task, Caps(), root, ScriptedRunner([], []))
+    beat.run_tick(task, Caps(), root, ScriptedRunner([], []))
     _git(workspace, "update-ref", f"refs/heads/task/{TASK_ID}", base, elsewhere)
     runner = ScriptedRunner([_reply({"rest": True, "state": {"standing": "a.txt is accepted.", "open": []}})], [])
-    task = loop.resume(root, Caps(), runner)
+    task = beat.resume(root, Caps(), runner)
     assert (task.terminal, task.awaiting_thought) == ("interrupted", True)
     assert _worker_units(runner) == [] and len(runner.calls) == 1
     assert (task.accepted, task.units[0].integrated) == (candidate, True)
@@ -329,10 +329,10 @@ def test_a_check_command_that_changes_the_clone_does_not_pass_the_unit(env: tupl
     save(root, task)
     set_current(root, task.id)
     for _ in range(2):
-        loop.run_tick(task, Caps(), root, runner)
+        beat.run_tick(task, Caps(), root, runner)
     before = task.accepted
     assert before == task.units[0].candidate and task.units[0].integrated
-    loop.run_tick(task, Caps(), root, runner)
+    beat.run_tick(task, Caps(), root, runner)
     u2 = task.units[1]
     assert (u2.status, u2.integrated, u2.candidate) == ("pending", False, None)
     assert note in u2.summary

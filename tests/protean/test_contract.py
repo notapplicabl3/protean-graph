@@ -9,26 +9,47 @@ from __future__ import annotations
 import json
 import os
 import re
+import subprocess
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from protean import dry, loop, state
+import protean.connectors
+from protean import beat, dry, state
 from protean.dry import REPO, ScriptedRunner, make_workspace, scenario_runner
-from protean.graph import console, director, gate, questions, worker
+from protean.graph import connectors, console, director, gate, lobby, questions, worker
 from protean.graph.budget import Caps
-from protean.state import DIRECTOR, EXPLORE, PLAN, RETRY, RUNTIME, Call, Held, Idea, OpenItem, Predicate, Root, Task, Unit
+from protean.state import (
+    DIRECTOR,
+    EXPLORE,
+    PLAN,
+    RETRY,
+    RUNTIME,
+    Asked,
+    Call,
+    Held,
+    Idea,
+    OpenItem,
+    Predicate,
+    Root,
+    Task,
+    Unit,
+)
 
 EMITTED = re.compile(r"""["']event["']\s*:\s*["']([a-z_]+)["']""")
 DOC_ROW = re.compile(r"^\|\s*(`[a-z_]+`(?:\s*,\s*`[a-z_]+`)*)\s*\|", re.MULTILINE)
 TOKEN = re.compile(r"`([^`]*)`|[(\[{]|[)\]}]")
 FIELD = re.compile(r"[a-z_]+")
-SCENARIOS = ("branch", "weaken", "deps-broken", "deps-blocked")
+SCENARIOS = ("branch", "weaken", "deps-broken", "deps-blocked", "question")
+PLUGGED = Path(__file__).resolve().parent / "plugged"  # a connectors folder of the test tree (`test_oneshot.py`)
 THINKING = ("think", "think-rest")
 # Goal mode's vocabulary: `goal` as a word; `delivered.to_director` its delivered note.
-RETIRED = re.compile(r"steer|directions|\bgoal\b|done_refused|delivered.to_director")
+RETIRED = re.compile(r"directions|\bgoal\b|done_refused|delivered.to_director")
+# `steer` was goal mode's operation on a session. Since 2026-12-01 it is also the name that the operator gave to the
+# words that change an aemorph (`POST /aemorph/steer`): the contract can use it only on a line about an aemorph.
+STEER = re.compile(r"steer")
 
 
 def emitted() -> set[str]:
@@ -57,8 +78,12 @@ def test_every_event_the_brain_emits_is_documented_and_nothing_documented_is_inv
 
 
 def test_the_contract_names_no_steer_no_directions_no_goal_no_done_refused_and_no_delivered_note():
-    """goal mode's words do not drift back into the doc."""
-    assert RETIRED.findall(_contract()) == []
+    """goal mode's words do not drift back into the doc. Goal mode's `steer` is gone too: no operation of a session's
+    console has that name, and the contract uses the word only where it is the steer of an aemorph."""
+    contract = _contract()
+    assert RETIRED.findall(contract) == []
+    assert [line[:80] for line in contract.splitlines() if STEER.search(line) and "aemorph" not in line] == []
+    assert not any(STEER.search(operation) for operation in console.OPS)
 
 
 # --- F5: the fields ---
@@ -116,7 +141,7 @@ def snapshot_fields(name: str | None = None) -> set[str]:
 def _seed(base: Path) -> Root:
     root = Root(base / "brain")
     root.path.mkdir(parents=True)
-    for prompt in (root.thinker_prompt, root.editor_prompt, root.reader_prompt):
+    for prompt in (root.thinker_prompt, root.editor_prompt, root.reader_prompt, root.describer_prompt):
         prompt.write_text("p\n")
     return root
 
@@ -140,51 +165,58 @@ def _emit_the_rest(base: Path) -> tuple[Root, Task]:
         raise KeyboardInterrupt
 
     with pytest.raises(KeyboardInterrupt):
-        loop.run_tick(task, caps, root, interrupt)  # interrupted, question (q1, unknown_spend: no receipt)
+        beat.run_tick(task, caps, root, interrupt)  # interrupted, question (q1, unknown_spend: no receipt)
     op("answer", {"id": "q1", "text": "yes"})
-    loop._settle(task, caps, root, said.append)  # runtime_answer (q1)
+    beat._settle(task, caps, root, said.append)  # runtime_answer (q1)
     capped = _answer("", 2.0, is_error=True, subtype="error_max_budget_usd")
-    loop.run_tick(task, caps, root, ScriptedRunner([capped], []))  # ceiling, question (q2, cap_hit)
+    beat.run_tick(task, caps, root, ScriptedRunner([capped], []))  # ceiling, question (q2, cap_hit); described
+    beat._describe_step(beat.Tick(task, Caps(describer_max_usd=0.4), root, ScriptedRunner([], []), said.append))  # describe_skipped
+    root.describer_prompt.unlink()
+    beat._describe_step(beat.Tick(task, caps, root, ScriptedRunner([], []), said.append))  # describe_failed (error)
     for name, body in (("pause", {}), ("resume", {}), ("think", {"text": "use tabs", "decide": True}), ("extend", {"usd": 1.0}),
                        ("mode", {"mode": "hold"}), ("stop", {})):
         op(name, body)
     questions.ask(root, task, DIRECTOR, "question", "which file?")
     op("answer", {"id": "q3", "text": "a.txt"})
-    loop._settle(task, caps, root, said.append)  # delivered (q3), runtime_answer (q2, released by extend)
+    beat._settle(task, caps, root, said.append)  # delivered (q3), runtime_answer (q2, released by extend)
     u1 = Unit("u-1", "write a.txt", [Predicate("file_exists", {"path": "a.txt"})])
     for held in (Held(kind=PLAN, units=[u1]), Held(kind=RETRY, unit="u-1", attempt=2),
                  Held(kind=EXPLORE, move="m9", brief="try b.txt")):
-        loop._hold_for_approve(task, held, root)  # held
+        beat._hold_for_approve(task, held, root)  # held
         op("approve", {})
-        loop._release(task, root, said.append)  # approved
+        beat._release(task, root, said.append)  # approved
     for held in (Held(kind=PLAN, units=[Unit("u-2", "i", [Predicate("file_exists", {"path": "b.txt"})])]),
                  Held(kind=RETRY, unit="u-1", attempt=2), Held(kind=EXPLORE, move="m9", brief="try b.txt")):
-        loop._hold_for_approve(task, held, root)
+        beat._hold_for_approve(task, held, root)
         op("think", {"text": "smaller"})
-        loop._settle(task, caps, root, said.append)  # returned
-    loop._apply(director.Reply(stop="max_usd: remaining $0.40", errors=["bad"]), task, caps, root, admitted=True)
+        beat._settle(task, caps, root, said.append)  # returned
+    beat._apply(director.Reply(stop="max_usd: remaining $0.40", errors=["bad"]), task, caps, root, admitted=True)
     unchanged = director.Reply(move=director.MoveReply(kind="rest", standing=task.standing), unchanged=True)
-    loop._apply(unchanged, task, caps, root, admitted=True)  # no_progress, its note
-    loop._apply(unchanged, task, caps, root, admitted=True)  # no_progress again, the runtime's question
+    beat._apply(unchanged, task, caps, root, admitted=True)  # no_progress, its note
+    beat._apply(unchanged, task, caps, root, admitted=True)  # no_progress again, the runtime's question
     ideas = [Idea(f"i{n}", "a case", "one explore", "o1") for n in (1, 2, 3)]
-    loop._accept(director.MoveReply(kind="ideas", standing="Three ways are open.", open=[OpenItem("o1", "which")],
+    beat._accept(director.MoveReply(kind="ideas", standing="Three ways are open.", open=[OpenItem("o1", "which")],
                                     ideas=ideas), 0.1, task, root, admitted=True)  # ideas, thought
-    loop._accept(director.MoveReply(kind="ask", standing="Two ways are left.", question="which one?"), 0.1, task, root,
+    beat._accept(director.MoveReply(kind="ask", standing="Two ways are left.", question="which one?"), 0.1, task, root,
                  admitted=True)  # an ask move, its question
+    task.units.append(Unit("u-7", "write c.txt", [Predicate("file_exists", {"path": "c.txt"})],
+                           asked=[Asked("which folder?", 1)]))
+    beat._accept(director.MoveReply(kind="reply", standing="One way is left.", unit="u-7", answer="the root"), 0.1,
+                 task, root, admitted=True)  # reply: a reply move, its unit and answer
     task.project = "demo"  # a named project: the rest also writes the brain's long-term memory and logs `memory`
-    loop._accept(director.MoveReply(kind="rest", standing="It rests."), 0.1, task, root, admitted=True)  # rest
-    loop._remember(task, root)  # memory: the memory node, walked after a rest firing
-    loop._park(task, ("thought", task.moves[-1].id), caps, root)  # parked, on a thought
+    beat._accept(director.MoveReply(kind="rest", standing="It rests."), 0.1, task, root, admitted=True)  # rest
+    beat._remember(task, root)  # memory: the memory node, walked after a rest firing
+    beat._park(task, ("thought", task.moves[-1].id), caps, root)  # parked, on a thought
     task.terminal, task.stop_reason = "stopped", "max_ticks: 100 >= 100"
-    loop._settle(task, caps, root, said.append)  # released
-    loop._park(task, ("question", "q9"), caps, root)  # parked
+    beat._settle(task, caps, root, said.append)  # released
+    beat._park(task, ("question", "q9"), caps, root)  # parked
     questions.ask(root, task, RUNTIME, "stale_tip", "moved", stale_tip="u-1")
     questions.repaired(root, task)  # repaired
     worker._transcript(root, task, u1, task.calls[0])('{"type": "system"}')  # transcript
     # A re-asked reader call names the call it asks again (`retry_of`); no dry scenario drives a cap-hit re-ask.
     gate._book(task, root, Call(id="c-reader-2", seat="reader", attempt=1, cap_usd=3.0, unit="u-1", tick=task.tick),
                retry_of=task.calls[0].id)  # call, with retry_of
-    loop._prepare(task, root, caps, 0.0, 0, True, said.append)  # abandoned
+    beat._prepare(task, root, caps, 0.0, 0, True, said.append)  # abandoned
     return root, task
 
 
@@ -199,6 +231,44 @@ def _close_one(base: Path) -> tuple[Root, Task]:
     return root, task
 
 
+def _land_one(base: Path) -> tuple[Root, Task]:
+    """One `land` (2026-11-09), through the lobby's own code: a registered project, the brain's clone of it with
+    `task/<task>` one commit past its base, one unit integrated there and `accepted` at it, landed in the project's
+    repository."""
+    root, repo = _seed(base), make_workspace(base / "project")
+    (root.path / "operator.json").write_text(json.dumps({"projects": {"demo": str(repo)}}))
+    task = Task(id="task-20261109T120000", thought="t", project="demo")
+    workspace = beat.clone_workspace(root, task.id, repo, [])
+
+    def git(*args: str) -> str:
+        return subprocess.run(["git", *dry.GIT_ID, *args], cwd=workspace, check=True, capture_output=True,
+                              text=True).stdout.strip()
+    tip = git("commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "accepted")
+    git("update-ref", f"refs/heads/task/{task.id}", tip)
+    task.workspace, task.accepted = str(workspace), tip
+    task.units = [Unit("u-1", "accept", [Predicate("file_exists", {"path": "README.md"})], status="passed", attempts=1,
+                       candidate=tip, integrated=True)]
+    state.save(root, task)
+    assert lobby.Lobby(root).land_session({"task": task.id})[0] == 200  # land
+    return root, state.load(root, task.id)
+
+
+def _order_one(base: Path, patch: pytest.MonkeyPatch) -> tuple[Root, Task]:
+    """One order to the connector of the test tree (`plugged/oneshot`, the node pointed at its folder), approved
+    offline: the `order` event of each stage that an order with no step and no question passes."""
+    patch.setattr(connectors, "FOLDER", PLUGGED)
+    patch.setattr(protean.connectors, "__path__", [*protean.connectors.__path__, str(PLUGGED)])
+    patch.setattr(connectors, "POLL_SECONDS", 0.0)
+    root = _seed(base)
+    dry.name_connector(root, "oneshot")
+    runner = ScriptedRunner([_answer({"connect": {"to": "oneshot", "order": {"question": "Is the README one line?"}},
+                                      "state": {"standing": "The service answers it.", "open": []}}),
+                             _answer({"rest": True, "state": {"standing": "It answered.", "open": []}})], [])
+    beat.run("one order", make_workspace(base / "ws"), root, Caps(), runner, unattended=0.0, notify=None)
+    beat.offline_op(root, Caps(), "approve", {})
+    return root, beat.resume(root, Caps(), runner, unattended=0.0, notify=None)
+
+
 def _thinking(base: Path, scenario: str) -> tuple[Root, Task, dict[str, Any]]:
     """One thinking fixture, its seats scripted, on a kept root: `think` driven by its scripted client; `think-rest`
     parked, then an offline `think` and a resume. The session, and its snapshot as a client attaching to it sees one
@@ -208,9 +278,9 @@ def _thinking(base: Path, scenario: str) -> tuple[Root, Task, dict[str, Any]]:
     if scenario == "think":
         task, client = dry.run_scenario(scenario, root, workspace, runner, silent)
         return root, task, client.snapshot
-    loop.run(f"dry scenario: {scenario}", workspace, root, Caps(), runner, unattended=0.0, notify=None)
-    loop.offline_op(root, Caps(), "think", {"text": "write a README first"})
-    task = loop.resume(root, Caps(), runner, unattended=0.0, notify=None)
+    beat.run(f"dry scenario: {scenario}", workspace, root, Caps(), runner, unattended=0.0, notify=None)
+    beat.offline_op(root, Caps(), "think", {"text": "write a README first"})
+    task = beat.resume(root, Caps(), runner, unattended=0.0, notify=None)
     return root, task, console.snapshot(task, Caps(), live=False) | {"log_bytes": 0, "transcript_bytes": 0}
 
 
@@ -218,7 +288,7 @@ def _scenario(base: Path, scenario: str) -> tuple[Root, Task]:
     """One dry scenario's session on its own root; `branch` also logs a released held plan's refused branch (the
     `to_director` variant)."""
     root = _seed(base / scenario)
-    task = loop.run(scenario, make_workspace(base / scenario / "ws"), root, Caps(), scenario_runner(scenario),
+    task = beat.run(scenario, make_workspace(base / scenario / "ws"), root, Caps(), scenario_runner(scenario),
                     unattended=0.0, notify=None)
     if scenario == "branch":
         child = Unit("u-9", "i", [Predicate("file_exists", {"path": "x.py"}, parents=["u-2 p1"])], rationale="r")
@@ -260,7 +330,12 @@ def harvest(tmp_path_factory: pytest.TempPathFactory) -> tuple[dict[str, set[str
         _keys(root, task.id, keys)
         closed_root, closed = _close_one(base / "close")
         _keys(closed_root, closed.id, keys)
+        landed_root, landed = _land_one(base / "land")
+        _keys(landed_root, landed.id, keys)
+        order_root, ordered = _order_one(base / "order", patch)  # the `order` event: the connectors SPEC's wire
+        _keys(order_root, ordered.id, keys)
     snaps["rest"] = console.snapshot(task, Caps(), live=False) | {"log_bytes": 0, "transcript_bytes": 0}
+    snaps["landed"] = console.snapshot(landed, Caps(), live=False)
     return keys, snaps
 
 
@@ -287,8 +362,9 @@ def test_every_field_the_contract_lists_for_the_snapshot_is_in_it(harvest):
     assert sorted(snapshot_fields("thought") - set(snap["thought"])) == []
     assert sorted(snapshot_fields("moves") - _union(think["moves"] + snap["moves"])) == []
     assert snapshot_fields("fired") == set(think["fired"]) and set(think["fired"]["fire"][0]) == {"node", "move", "unit"}
-    assert snapshot_fields("graph") == set(snap["graph"]) == {"nodes", "fires", "shapes"}
+    assert snapshot_fields("graph") == set(snap["graph"]) == {"nodes", "fires", "shapes", "beat"}
     assert snapshot_fields("nodes") == _union(snap["graph"]["nodes"])
+    assert snap["landed"] is None and snapshot_fields("landed") == set(snaps["landed"]["landed"])
     unit = Unit("u-1", "write a.txt", [Predicate("file_exists", {"path": "a.txt"})])
     held = [console.held_view(h) for h in (Held(kind=PLAN, units=[unit]), Held(kind=RETRY, unit="u-1", attempt=2),
                                            Held(kind=EXPLORE, move="m2", brief="try b.txt"))]

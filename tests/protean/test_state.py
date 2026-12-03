@@ -6,10 +6,28 @@ import json
 import shutil
 from datetime import datetime
 
-from protean.dry import REPO
 from protean.state import (
-    Direction, Held, Predicate, Question, Root, Task, Unit, add_question, append_log, block_dependents,
-    current, find_question, from_json, load, new_task_id, open_questions, pending_unit, save, set_current, to_json,
+    Direction,
+    Held,
+    Order,
+    Predicate,
+    Question,
+    Root,
+    Task,
+    Unit,
+    add_question,
+    append_log,
+    block_dependents,
+    current,
+    find_question,
+    from_json,
+    load,
+    new_task_id,
+    open_questions,
+    pending_unit,
+    save,
+    set_current,
+    to_json,
 )
 
 
@@ -137,6 +155,24 @@ def test_a_task_file_from_before_the_console_loads_with_the_defaults_and_drops_t
     task = from_json(json.dumps(data))
     assert (task.questions, task.directions, task.paused) == ([], [], False)
     assert "question" not in json.loads(to_json(task))
+
+
+def test_a_top_level_key_that_the_code_does_not_know_is_dropped_at_load():
+    """The shape of the one real record that holds `factory_usd` (2026-11-19): the present keys, with `"factory_usd":
+    0.0` after `order` and no `connectors_usd`. It loads, and the unknown key is not saved again."""
+    task = Task("task-20261119T052200", "a thought", "/w", order=Order(move="m1", connector="c", stage="done"))
+    saved = json.loads(to_json(task))
+    shaped = {}
+    for key, value in saved.items():
+        if key != "connectors_usd":
+            shaped[key] = value
+        if key == "order":
+            shaped["factory_usd"] = 0.0
+    assert list(shaped)[-3:] == ["order", "factory_usd", "thought_files"]
+    loaded = from_json(json.dumps(shaped))
+    assert loaded == task and loaded.connectors_usd == 0.0
+    assert "factory_usd" not in json.loads(to_json(loaded))
+    assert from_json(json.dumps({**saved, "no_such_key": {"x": 1}})) == task
 
 
 def test_questions_get_the_next_id_and_an_open_one_is_never_replaced():

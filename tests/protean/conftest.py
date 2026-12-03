@@ -1,5 +1,5 @@
 """Shared fixtures for the protean battery: the model-binary and `osascript` shims on PATH, no unattended wait,
-a loop clock that stands still unless a test moves it, a scratch brain root, and a check that a killed process is
+a beat clock that stands still unless a test moves it, a scratch brain root, and a check that a killed process is
 gone. For speed only: no machine-global git hook in a scratch repository, a 5 ms console poll, and
 `dry.make_workspace` as a copy of one workspace the real function made for the run (`_copied_workspace`)."""
 
@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pytest
 
-from protean import dry, loop
+from protean import beat, dry
 from protean.dry import REPO
 from protean.graph import console
 from protean.state import Predicate, Root, Task, Unit
@@ -82,9 +82,9 @@ def fast_console_poll() -> Iterator[None]:
 
 
 class Clock:
-    """The loop's wall clock as the battery scripts it (`loop.clock`): it reads `now`, which moves only when a test
+    """The beat's wall clock as the battery scripts it (`beat.clock`): it reads `now`, which moves only when a test
     moves it, so no session's allowance depends on how fast the machine runs (active time
-    accrues dollars). `real` is the clock the loop reads outside the battery."""
+    accrues dollars). `real` is the clock the beat reads outside the battery."""
 
     def __init__(self, real: Callable[[], float]) -> None:
         self.now, self.real = 1000.0, real
@@ -95,9 +95,9 @@ class Clock:
 
 @pytest.fixture(autouse=True)
 def clock(monkeypatch: pytest.MonkeyPatch) -> Clock:
-    """The scripted loop clock, for every test; a test that needs time to pass moves `clock.now`."""
-    scripted = Clock(loop.clock)
-    monkeypatch.setattr(loop, "clock", scripted)
+    """The scripted beat clock, for every test; a test that needs time to pass moves `clock.now`."""
+    scripted = Clock(beat.clock)
+    monkeypatch.setattr(beat, "clock", scripted)
     return scripted
 
 

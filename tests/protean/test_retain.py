@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from protean import loop
+from protean import beat
 from protean.dry import FIXTURES, ScriptedRunner, make_workspace, read_jsonl
 from protean.graph import console, director, worker
 from protean.graph.budget import Caps
@@ -39,7 +39,7 @@ def test_a_delivery_only_predicate_is_not_rechecked_after_acceptance_and_a_retai
     root, workspace = env
     folder = FIXTURES / "deps-delivery-only"
     runner = ScriptedRunner(read_jsonl(folder / "director.jsonl"), read_jsonl(folder / "worker.jsonl"))
-    task = loop.run("deps-delivery-only", workspace, root, Caps(), runner)
+    task = beat.run("deps-delivery-only", workspace, root, Caps(), runner)
     assert (task.terminal, task.awaiting_thought) == ("interrupted", True)
     assert [(u.id, u.status, u.integrated) for u in task.units] == [
         ("u-1", "passed", True), ("u-2", "passed", True), ("u-3", "passed", True)]

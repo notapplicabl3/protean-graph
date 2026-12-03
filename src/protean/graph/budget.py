@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 import math
 from dataclasses import dataclass, field, fields, replace
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from protean.state import Call, Root, Task
 
@@ -55,10 +55,47 @@ class Caps:
     # the allowance; together the reader's calls may spend this much, and under the call floor of it none starts.
     reader_max_usd: float = 7.0
     reader_wall_seconds: int = 300
+    # The describer seat (2026-11-08): one call per tick that writes what the session delivered. Its spend is booked
+    # like every call's but never counts toward the allowance; its calls may spend `describer_max_usd` together, and
+    # under the call floor of what is left the node skips.
+    describer_call_usd: float = 1.0
+    describer_max_usd: float = 5.0
+    describer_wall_seconds: int = 300
+    # The chat seat (2026-11-11, `graph/chat.py`): one call per operator turn, made by the lobby. Its spend in one
+    # thread is the sum of that thread's transcript, never written to `task.json` and never counted toward the
+    # allowance; the calls of one thread may spend `chat_max_usd` together, and under the call floor of what is left in
+    # that thread the lobby refuses the turn.
+    chat_call_usd: float = 0.5
+    chat_max_usd: float = 3.0
+    # A question chat (`about`, 2026-11-30) has a cap of its own in place of `chat_max_usd` (2026-12-02): a side chat
+    # that asks about a chat spends less than the chat. The code's default is the chat's; the tracked config sets it.
+    chat_about_max_usd: float = 3.0
+    chat_wall_seconds: int = 120
+    # The chat seat's web reach (2026-11-29, `chat.argv`): true gives the seat the CLI's WebSearch and WebFetch. The
+    # default is the battery's: with false, the seat's argv is the argv it had before the web. The config turns it on.
+    chat_web: bool = False
+    # The keeper (2026-12-01, `graph/keeper.py`): one call after each exchange of a chat of an aemorph, made by the
+    # lobby, which may rewrite the aemorph's instructions and memory. Its spend is in the aemorph's log, never in a
+    # chat's spend or a session's; one call may spend `keeper_call_usd`, with no clip and no floor.
+    keeper_call_usd: float = 0.1  # the code's default; the tracked `config.json` sets 2.0 (a full rewrite: $0.15)
+    keeper_wall_seconds: int = 120
     director_model: str = "claude-opus-5"  # each seat's `--model`
     worker_model: str = "claude-opus-5"
     reader_model: str = "claude-opus-5"
+    describer_model: str = "claude-opus-5"  # follows `reader_model`'s default
+    chat_model: str = "claude-opus-5"  # as every seat's; the live check's receipts decide whether it moves
+    keeper_model: str = "claude-opus-5"  # as every seat's
     prices: dict[str, dict[str, float]] = field(default_factory=dict)
+    # The ceilings of each order to a connector (`graph/connectors.py`), from the config only: `connectors.<name>`, each
+    # a limit of that connector, over the defaults its folder ships. The thinker never sets one. A connector's cost is
+    # booked on the session as `connectors_usd` and never counted against the allowance. An operator's `yes` to
+    # `order_stopped` extends a stopped order by these once more.
+    connectors: dict[str, dict[str, int | float]] = field(default_factory=dict)
+    # The operator's files of a session (`graph/files.py`): the bytes of one file, how many files a session keeps, and
+    # their bytes together. A removed file does not count. The staging area of the lobby has the same three limits.
+    file_max_bytes: int = 25_165_824
+    files_max: int = 20
+    files_max_bytes: int = 104_857_600
 
 
 def _is_number(value: object) -> bool:
@@ -78,9 +115,23 @@ def _prices(config: object, value: object) -> dict[str, dict[str, float]]:
     return {model: {key: float(entry[key]) for key in PRICE_KEYS} for model, entry in value.items()}
 
 
+def _connectors(config: object, value: object) -> dict[str, dict[str, int | float]]:
+    """`connectors` as `Caps` holds it: each connector's name mapped to its ceilings, each one of that connector's
+    limits (`connectors.check_limits`); an entry for a connector with no folder is kept and never read (it is off)."""
+    from protean.graph import connectors  # the node imports this module: it is read here, at the call
+    if not isinstance(value, dict):
+        raise ValueError(f"{config}: connectors must map each connector to its ceilings, got {value!r}")
+    problems = [problem for name, entry in value.items()
+                for problem in connectors.check_limits(name, entry, f"connectors.{name}")]
+    if problems:
+        raise ValueError(f"{config}: " + "; ".join(problems))
+    return {name: dict(entry) for name, entry in value.items()}
+
+
 def load_caps(root: Root) -> Caps:
     """Caps from `config.json`; a missing file or key keeps the default, an unknown key raises. A model is a non-empty
-    string, `prices` as `_prices` reads it, every other value a number (`accrual_seconds` one above zero)."""
+    string, `chat_web` true or false, `prices` as `_prices` reads it, `connectors` as `_connectors` reads it, every
+    other value a number (`accrual_seconds` one above zero)."""
     try:
         data = json.loads(root.config_file.read_text(encoding="utf-8"))
     except FileNotFoundError:
@@ -99,8 +150,14 @@ def load_caps(root: Root) -> Caps:
         raise ValueError(f"{root.config_file}: unknown key(s) {', '.join(unknown)}")
     if "prices" in data:
         data["prices"] = _prices(root.config_file, data["prices"])
+    if "connectors" in data:
+        data["connectors"] = _connectors(root.config_file, data["connectors"])
     for name, value in data.items():
-        if name == "prices":
+        if name in ("prices", "connectors"):
+            continue
+        if isinstance(known[name].default, bool):
+            if not isinstance(value, bool):
+                raise ValueError(f"{root.config_file}: {name} must be true or false, got {value!r}")
             continue
         if isinstance(known[name].default, str):
             if not isinstance(value, str) or not value.strip():
@@ -132,9 +189,19 @@ def reader_usd(task: Task) -> float:
     return sum((call.charge_usd or 0.0 for call in task.calls if call.seat == "reader" and call.booked), 0.0)
 
 
+def describer_usd(task: Task) -> float:
+    """What the describer's booked calls have spent: charged to the session's ledger, never to its allowance."""
+    return sum((call.charge_usd or 0.0 for call in task.calls if call.seat == "describer" and call.booked), 0.0)
+
+
+def connectors_usd(task: Task) -> float:
+    """The connectors' cost figure for the session's orders, booked on its ledger, never on its allowance."""
+    return task.connectors_usd
+
+
 def counted_usd(task: Task) -> float:
-    """The booked spend the allowance counts: everything but the reader's."""
-    return task.cost_usd - reader_usd(task)
+    """The booked spend the allowance counts: everything but the reader's, the describer's and the connectors'."""
+    return task.cost_usd - reader_usd(task) - describer_usd(task) - connectors_usd(task)
 
 
 def call_caps(task: Task, caps: Caps) -> Caps:
@@ -153,8 +220,9 @@ def wider(caps: Caps) -> Caps:
 
 
 def allowance_reason(task: Task, caps: Caps) -> str | None:
-    """The allowance the session's counted spend (`counted_usd`: the reader's excluded) has reached, named with its
-    numbers, or None while it is under it (a sum of receipts may land a hair under the allowance it reached)."""
+    """The allowance the session's counted spend (`counted_usd`: the reader's and the describer's excluded) has
+    reached, named with its numbers, or None while it is under it (a sum of receipts may land a hair under the allowance
+    it reached)."""
     allowed, counted = allowance(task, caps), counted_usd(task)
     if counted >= allowed - 1e-9:
         return f"max_usd: {counted:.2f} >= {round(allowed, 2)}"
@@ -232,7 +300,7 @@ def open_call(task: Task, seat: str, attempt: int, cap: float, message: str | No
     saves the task before the process launches."""
     call = Call(id=f"c{len(task.calls) + 1}", seat=seat, attempt=attempt, cap_usd=cap, unit=unit, tick=task.tick,
                 message_bytes=None if message is None else len(message.encode("utf-8")),
-                started=datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                started=datetime.now(UTC).isoformat(timespec="seconds"),
                 walk=task.fired.walk if task.fired is not None else None)
     task.calls.append(call)
     return call

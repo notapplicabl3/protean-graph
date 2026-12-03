@@ -11,11 +11,11 @@ from pathlib import Path
 
 import pytest
 
-from protean import loop
+from protean import beat
 from protean.cli import parse_extend
+from protean.dry import REPO, ScriptedRunner, make_workspace
 from protean.graph import console, director
 from protean.graph.budget import Caps
-from protean.dry import REPO, ScriptedRunner, make_workspace
 from protean.state import MOVE_KINDS, Root, Task, load, open_questions, save, set_current
 
 UNIT = {"id": "u-1", "intent": "write a.txt", "predicates": [{"kind": "file_exists", "args": {"path": "a.txt"}}]}
@@ -97,7 +97,7 @@ def test_a_confirmed_cap_hit_bound_by_the_per_call_limit_parks_at_once_without_a
     root, workspace = env
     task = _task(root, workspace)
     runner = ScriptedRunner([_at_cap(), _reply({"task": [UNIT]})], [])
-    loop.run_tick(task, Caps(), root, runner)
+    beat.run_tick(task, Caps(), root, runner)
     event = _assert_held_on_the_ceiling(root, task, runner, 2.0, "per_call_limit",
                                           "the per-call limit (director_call_usd $2.00)")
     assert event["per_call_limit_usd"] == 2.0 and event["task_left_usd"] == 25.0
@@ -109,7 +109,7 @@ def test_a_cap_hit_clipped_by_the_remaining_task_budget_names_the_task_budget(en
     root, workspace = env
     task = _task(root, workspace, cost_usd=24.0)
     runner = ScriptedRunner([_at_cap(1.02), _reply({"task": [UNIT]})], [])
-    loop.run_tick(task, Caps(), root, runner)
+    beat.run_tick(task, Caps(), root, runner)
     event = _assert_held_on_the_ceiling(root, task, runner, 1.0, "task_budget",
                                         "the task's remaining budget ($1.00 left)", terminal="stopped")
     assert event["per_call_limit_usd"] == 2.0 and event["task_left_usd"] == 1.0
@@ -121,17 +121,17 @@ def test_resume_extend_after_a_cap_hit_calls_the_thinker_with_the_widened_cap(en
     root, workspace = env
     task = _task(root, workspace, cost_usd=24.0)
     runner = ScriptedRunner([_at_cap(1.02), _reply({"task": [UNIT]}), _reply({"rest": True})], [PASS])
-    loop.run_tick(task, Caps(), root, runner)
+    beat.run_tick(task, Caps(), root, runner)
     (asked,) = open_questions(task)
     lines: list[str] = []
-    held = loop.resume(root, Caps(), runner, echo=lines.append)  # no extension, no answer: no paid call
+    held = beat.resume(root, Caps(), runner, echo=lines.append)  # no extension, no answer: no paid call
     assert (held.terminal, [q.id for q in open_questions(held)], len(runner.calls)) == ("interrupted", [asked.id], 1)
     assert "protean ctl extend" in lines[-1]
     with pytest.raises(console.Refused, match="cap hit"):  # an answer alone does not release a cap hit
-        loop.offline_op(root, Caps(), "answer", {"id": asked.id, "text": "yes"})
-    assert loop.resume(root, Caps(), runner).terminal == "interrupted" and len(runner.calls) == 1
+        beat.offline_op(root, Caps(), "answer", {"id": asked.id, "text": "yes"})
+    assert beat.resume(root, Caps(), runner).terminal == "interrupted" and len(runner.calls) == 1
     usd, ticks = parse_extend("$1.5")
-    task = loop.resume(root, Caps(), runner, usd, ticks)
+    task = beat.resume(root, Caps(), runner, usd, ticks)
     assert (task.terminal, task.awaiting_thought, task.extra_usd) == ("interrupted", True, 1.5)
     second_argv, second_stdin = runner.calls[1][0], runner.calls[1][1]
     assert _cap_arg(second_argv) == "1.48"  # $25 + $1.50 - $25.02 left; $0.98 less without the extension
@@ -152,7 +152,7 @@ def test_a_cap_hit_on_the_retry_parks_on_the_ceiling_not_the_invalid_plan_questi
     root, workspace = env
     task = _task(root, workspace)
     runner = ScriptedRunner([_reply("no plan here", cost=0.3), _at_cap(1.75), _reply({"task": [UNIT]})], [])
-    loop.run_tick(task, Caps(), root, runner)
+    beat.run_tick(task, Caps(), root, runner)
     assert len(runner.calls) == 2 and _cap_arg(runner.calls[1][0]) == "2.00"
     (event,) = _events(root, task.id, "ceiling")
     assert (event["call"], event["cap_usd"], event["bound_by"], event["task_left_usd"]) == (
@@ -173,7 +173,7 @@ def test_an_incomplete_reply_without_the_cap_signal_still_takes_the_malformed_pl
     root, workspace = env
     task = _task(root, workspace)
     runner = ScriptedRunner([incomplete, incomplete], [])
-    loop.run_tick(task, Caps(), root, runner)
+    beat.run_tick(task, Caps(), root, runner)
     assert len(runner.calls) == 2 and "Your previous answer was rejected:" in runner.calls[1][1]
     (held,) = open_questions(task)
     assert (held.asker, held.reason) == ("runtime", "invalid_plan")

@@ -1,4 +1,4 @@
-"""The thinker's moves in the loop, with a scripted thinker and a scripted worker.
+"""The thinker's moves in the beat, with a scripted thinker and a scripted worker.
 
 `ideas` and `rest` leave the session awaiting a thought: nothing is called until a console `think` lands, and with
 no client attached it parks as a question does. An `explore` is one worker call in its own clone at the accepted tip,
@@ -18,7 +18,7 @@ from pathlib import Path
 
 import pytest
 
-from protean import cli, loop, state
+from protean import beat, cli, state
 from protean.dry import ScriptedRunner, make_workspace
 from protean.graph import console, worker
 from protean.graph.budget import Caps
@@ -129,7 +129,7 @@ def test_ideas_then_a_thought_then_an_explore_a_task_and_a_rest_each_move_the_re
             stream.close()
 
     thread, seen = _in_client_thread(script)
-    task = loop.run("Where should b.txt go?", workspace, root, Caps(), runner, unattended=0.2)
+    task = beat.run("Where should b.txt go?", workspace, root, Caps(), runner, unattended=0.2)
     thread.join(15)
     assert "error" not in seen, repr(seen.get("error"))
     explore = f"explore/{task.id}/1"
@@ -185,7 +185,7 @@ def test_ideas_then_a_thought_then_an_explore_a_task_and_a_rest_each_move_the_re
 def test_an_explore_after_a_task_starts_at_the_accepted_tip_and_leaves_it_there(env: tuple[Root, Path]):
     root, workspace = env
     runner = ScriptedRunner([_reply(TASK), _reply(EXPLORE), _reply(REST)], [PASS, FOUND])
-    task = loop.run("g", workspace, root, Caps(), runner, unattended=0.0, notify=None)
+    task = beat.run("g", workspace, root, Caps(), runner, unattended=0.0, notify=None)
     explore = f"explore/{task.id}/1"
     tip = _git(workspace, "rev-parse", f"task/{task.id}").stdout.strip()
     assert tip == task.units[0].candidate == task.accepted  # the explore did not move it
@@ -207,12 +207,12 @@ def test_in_hold_an_explore_and_a_task_move_each_wait_for_approve_before_any_wor
 ):
     root, workspace = env
     runner = ScriptedRunner([_reply(EXPLORE), _reply(TASK), _reply(REST)], [FOUND, PASS])
-    task = loop.run("g", workspace, root, Caps(), runner, unattended=0.0, notify=None, mode="hold")
+    task = beat.run("g", workspace, root, Caps(), runner, unattended=0.0, notify=None, mode="hold")
     assert _parked_held(root, task, "explore") and _seats(runner) == ["director"]  # no worker call while held
     assert (task.held.move, task.held.brief) == ("m1", EXPLORE["explore"]) and task.moves[0].outcome == "pending"
     (held,) = _events(root, task.id, "held")
     assert (held["kind"], held["move"], held["brief"]) == ("explore", "m1", EXPLORE["explore"])
-    assert loop.resume(root, Caps(), runner).terminal == "interrupted" and _seats(runner) == ["director"]
+    assert beat.resume(root, Caps(), runner).terminal == "interrupted" and _seats(runner) == ["director"]
 
     monkeypatch.setattr(cli, "real_runner", runner)
     brain = ["--brain", str(root.path)]
@@ -235,13 +235,13 @@ def test_in_hold_an_explore_and_a_task_move_each_wait_for_approve_before_any_wor
 def test_a_think_while_an_explore_or_a_task_move_is_held_returns_it_and_none_of_it_runs(env: tuple[Root, Path]):
     root, workspace = env
     runner = ScriptedRunner([_reply(EXPLORE), _reply(TASK), _reply(REST)], [FOUND, PASS])
-    task = loop.run("g", workspace, root, Caps(), runner, unattended=0.0, notify=None, mode="hold")
+    task = beat.run("g", workspace, root, Caps(), runner, unattended=0.0, notify=None, mode="hold")
     assert _parked_held(root, task, "explore")
-    loop.offline_op(root, Caps(), "think", {"text": "skip the explore, just write it"})
-    task = loop.resume(root, Caps(), runner, unattended=0.0, notify=None)
+    beat.offline_op(root, Caps(), "think", {"text": "skip the explore, just write it"})
+    task = beat.resume(root, Caps(), runner, unattended=0.0, notify=None)
     assert _parked_held(root, task, "plan")
-    loop.offline_op(root, Caps(), "think", {"text": "not yet"})
-    task = loop.resume(root, Caps(), runner, unattended=0.0, notify=None)
+    beat.offline_op(root, Caps(), "think", {"text": "not yet"})
+    task = beat.resume(root, Caps(), runner, unattended=0.0, notify=None)
     assert _seats(runner) == ["director", "director", "director"]  # no worker call: nothing held ever ran
     returned = _events(root, task.id, "returned")
     assert [(e["kind"], e.get("move"), e.get("units"), e["thoughts"]) for e in returned] == [
@@ -271,7 +271,7 @@ def test_a_think_landing_during_an_ideas_or_rest_call_wakes_the_session_and_ride
             landed.append(console.request(root, state.current(root).id, "POST", "/think", {"text": "at the root"})[0])
         return scripted(argv, stdin, cwd, timeout)
 
-    task = loop.run("b.txt", workspace, root, Caps(), runner, unattended=0.0, notify=None)
+    task = beat.run("b.txt", workspace, root, Caps(), runner, unattended=0.0, notify=None)
     assert _seats(scripted) == ["director", "director"]  # the thought woke it: the thinker moved again
     assert landed == [200] and [m["thoughts"] for m in _messages(scripted)] == [[], ["at the root"]]
     assert [(e["hold"], e["on"]) for e in _events(root, task.id, "parked")] == [("thought", "m2")]  # no wait after m1
@@ -285,16 +285,16 @@ def test_a_malformed_reply_is_returned_once_with_its_errors_then_the_session_par
     root, workspace = env
     two_moves = _reply({"ask": "which?", "rest": True, "state": {"standing": "Two moves.", "open": []}})
     runner = ScriptedRunner([two_moves, _reply({"rest": True})], [])
-    task = loop.run("g", workspace, root, Caps(), runner, unattended=0.0, notify=None)
+    task = beat.run("g", workspace, root, Caps(), runner, unattended=0.0, notify=None)
     assert _seats(runner) == ["director", "director"] and task.moves == []
     retry = runner.calls[1][1]
     assert retry.startswith(runner.calls[0][1] + "\n\nYour previous answer was rejected:\n- the reply must carry "
-                            "exactly one move of ideas, explore, task, ask, rest; it carried ['ask', 'rest']")
+                            "exactly one move of ideas, explore, task, ask, rest, reply; it carried ['ask', 'rest']")
     (asked,) = open_questions(task)
     assert (asked.asker, asked.reason, task.terminal) == ("runtime", "invalid_plan", "interrupted")
     assert asked.text == 'The thinker returned an invalid reply twice: the reply must carry state: {"standing": ' \
                          '"...", "open": [{"id": "...", "line": "..."}]}'
-    assert loop.resume(root, Caps(), runner).terminal == "interrupted" and len(runner.calls) == 2
+    assert beat.resume(root, Caps(), runner).terminal == "interrupted" and len(runner.calls) == 2
 
 
 def test_an_unchanged_standing_is_returned_once_then_no_progress_holds_every_paid_call_until_yes(
@@ -304,7 +304,7 @@ def test_an_unchanged_standing_is_returned_once_then_no_progress_holds_every_pai
     same = "b.txt is planned."
     runner = ScriptedRunner([_moved(same, task=[U1]), _moved(same, rest=True), _moved(same, rest=True),
                              _moved("b.txt is written and checked.", rest=True)], [PASS])
-    task = loop.run("g", workspace, root, Caps(), runner, unattended=0.0, notify=None)
+    task = beat.run("g", workspace, root, Caps(), runner, unattended=0.0, notify=None)
     assert _seats(runner) == ["director", "worker", "director", "director"]
     assert [m.kind for m in task.moves] == ["task"] and task.standing == same  # neither unchanged reply acted on
     first, second = _events(root, task.id, "no_progress")
@@ -313,11 +313,11 @@ def test_an_unchanged_standing_is_returned_once_then_no_progress_holds_every_pai
     (asked,) = open_questions(task)
     assert (asked.asker, asked.reason, task.terminal, task.awaiting_thought) == (
         "runtime", "no_progress", "interrupted", False)
-    assert loop.resume(root, Caps(), runner).terminal == "interrupted" and len(runner.calls) == 4  # no paid call
+    assert beat.resume(root, Caps(), runner).terminal == "interrupted" and len(runner.calls) == 4  # no paid call
 
-    loop.offline_op(root, Caps(), "think", {"text": "it is fine as it is"})
-    loop.offline_op(root, Caps(), "answer", {"id": asked.id, "text": "yes, go on"})
-    task = loop.resume(root, Caps(), runner)
+    beat.offline_op(root, Caps(), "think", {"text": "it is fine as it is"})
+    beat.offline_op(root, Caps(), "answer", {"id": asked.id, "text": "yes, go on"})
+    task = beat.resume(root, Caps(), runner)
     assert len(runner.calls) == 5 and [m.kind for m in task.moves] == ["task", "rest"]
     after = runner.calls[4][1]
     message = json.loads(after)
@@ -339,7 +339,7 @@ def test_an_explore_a_kill_cut_mid_call_is_marked_lost_on_resume_and_never_runs_
     save(root, task)
     set_current(root, task.id)
     runner = ScriptedRunner([_moved("The explore was lost; b.txt waits.", rest=True)], [FOUND])
-    task = loop.resume(root, Caps(), runner, unattended=0.0, notify=None)
+    task = beat.resume(root, Caps(), runner, unattended=0.0, notify=None)
     assert task.moves[0].outcome == "lost: the brain stopped during its call" and _seats(runner) == ["director"]
     assert _messages(runner)[0]["moves"][0]["outcome"] == "lost: the brain stopped during its call"
 
@@ -355,7 +355,7 @@ def test_an_interrupted_explore_is_booked_on_the_session_and_its_move_and_never_
         raise KeyboardInterrupt
 
     with pytest.raises(KeyboardInterrupt):
-        loop.run_tick(task, Caps(), root, interrupt)
+        beat.run_tick(task, Caps(), root, interrupt)
     saved = load(root, task.id)
     (call,) = saved.calls
     assert (call.seat, call.unit, call.outcome, call.charge_usd, call.booked) == ("worker", None, "interrupted", 4.0,
@@ -364,7 +364,7 @@ def test_an_interrupted_explore_is_booked_on_the_session_and_its_move_and_never_
     assert (move.outcome, move.cost_usd, move.branch, saved.cost_usd) == (
         "interrupted", 4.1, f"explore/{task.id}/1", 4.0)
     assert [q.reason for q in open_questions(saved)] == ["unknown_spend"]  # paid work holds on the unknown spend
-    loop.offline_op(root, Caps(), "answer", {"id": "q1", "text": "yes"})
+    beat.offline_op(root, Caps(), "answer", {"id": "q1", "text": "yes"})
     runner = ScriptedRunner([_moved("The explore was cut; b.txt waits.", rest=True)], [FOUND])
-    task = loop.resume(root, Caps(), runner, unattended=0.0, notify=None)
+    task = beat.resume(root, Caps(), runner, unattended=0.0, notify=None)
     assert _seats(runner) == ["director"] and task.moves[0].outcome == "interrupted"  # no retry of an explore

@@ -20,6 +20,7 @@ from pathlib import Path
 
 from protean.graph import budget
 from protean.graph.budget import Caps
+from protean.graph.grade import child_env
 from protean.state import Task
 
 KILL_DRAIN_SECONDS = 5
@@ -59,11 +60,14 @@ def no_charge(usd: float) -> None:
     """The default `charge`: a caller that keeps no books."""
 
 
-def usd_left(task: Task, caps: Caps, spent: float = 0.0, *, reader: bool = False) -> float:
+def usd_left(task: Task, caps: Caps, spent: float = 0.0, *, reader: bool = False, describer: bool = False) -> float:
     """Dollars left under the task's ceiling, after `spent` more: the allowance less the counted spend (the reader's
-    excluded), or for a `reader` call its own budget, `reader_max_usd` less what the reader has spent."""
+    and the describer's excluded), or for a `reader` call its own budget, `reader_max_usd` less what the reader has
+    spent, and for a `describer` call `describer_max_usd` less what the describer has spent."""
     if reader:
         return caps.reader_max_usd - budget.reader_usd(task) - spent
+    if describer:
+        return caps.describer_max_usd - budget.describer_usd(task) - spent
     return caps.max_usd + task.extra_usd - budget.counted_usd(task) - spent
 
 
@@ -72,20 +76,22 @@ def _cents(value: float) -> str:
     return f"{max(math.floor(value * 100 + 1e-9) / 100, 0.0):.2f}"
 
 
-def floor_reason(task: Task, caps: Caps, spent: float = 0.0, *, reader: bool = False) -> str | None:
-    """Why no call may be made: less left than the call floor (under the reader's own budget for a `reader` call).
-    None while a call may be made."""
-    left = usd_left(task, caps, spent, reader=reader)
+def floor_reason(task: Task, caps: Caps, spent: float = 0.0, *, reader: bool = False,
+                 describer: bool = False) -> str | None:
+    """Why no call may be made: less left than the call floor (under the reader's own budget for a `reader` call, the
+    describer's for a `describer` call). None while a call may be made."""
+    left = usd_left(task, caps, spent, reader=reader, describer=describer)
     if left < CALL_FLOOR_USD:
-        ceiling = "reader_max_usd" if reader else "max_usd"
+        ceiling = "reader_max_usd" if reader else "describer_max_usd" if describer else "max_usd"
         return f"{ceiling}: remaining ${_cents(left)} below the ${CALL_FLOOR_USD:.2f} call floor"
     return None
 
 
-def usd_cap(configured: float, task: Task, caps: Caps, spent: float = 0.0, *, reader: bool = False) -> str:
+def usd_cap(configured: float, task: Task, caps: Caps, spent: float = 0.0, *, reader: bool = False,
+            describer: bool = False) -> str:
     """The `--max-budget-usd` value: the configured cap clipped to what is left (the reader's own budget for a `reader`
-    call), down to the cent."""
-    return _cents(min(configured, usd_left(task, caps, spent, reader=reader)))
+    call, the describer's for a `describer` call), down to the cent."""
+    return _cents(min(configured, usd_left(task, caps, spent, reader=reader, describer=describer)))
 
 
 PER_CALL_LIMIT, TASK_BUDGET = "per_call_limit", "task_budget"
@@ -112,7 +118,8 @@ def _kill_group(proc: subprocess.Popen) -> None:
 
 def real_runner(argv: list[str], stdin: str | None, cwd: Path, timeout: int,
                 on_line: LineSink | None = None) -> RunResult:
-    """Run `argv` in its own session; on timeout kill the group and report `timed_out`.
+    """Run `argv` in its own session, in the brain's child environment (`grade.child_env`); on timeout kill the
+    group and report `timed_out`.
 
     Any other interruption (Ctrl-C included, which the child's own session never sees) kills the
     group too before it propagates. With `on_line`, stdout is read line by line as the process writes it and
@@ -121,7 +128,7 @@ def real_runner(argv: list[str], stdin: str | None, cwd: Path, timeout: int,
     """
     try:
         proc = subprocess.Popen(
-            argv, cwd=cwd, text=True, start_new_session=True,
+            argv, cwd=cwd, text=True, start_new_session=True, env=child_env(),
             stdin=subprocess.DEVNULL if stdin is None else subprocess.PIPE,
             stdout=subprocess.PIPE, stderr=subprocess.PIPE, errors="replace" if on_line else None,
         )
@@ -164,7 +171,7 @@ def _streamed(proc: subprocess.Popen, stdin: str | None, timeout: int, on_line: 
             out.append(line)
             try:
                 on_line(line.rstrip("\n"))
-            except Exception:  # noqa: BLE001 - a transcript write never costs the receipt
+            except Exception:  # noqa: BLE001, S110 - a transcript write never costs the receipt
                 pass
 
     def read_err() -> None:

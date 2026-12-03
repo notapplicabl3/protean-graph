@@ -1,5 +1,5 @@
 """The thinker: its message, the decode of one move plus `state`, the no-progress check and its
-prompt. Goal mode's `plan`, `decode`, `view` and `director.md` are gone (order 2): the loop calls the thinker."""
+prompt. Goal mode's `plan`, `decode`, `view` and `director.md` are gone (order 2): the beat calls the thinker."""
 
 from __future__ import annotations
 
@@ -9,13 +9,32 @@ from pathlib import Path
 
 import pytest
 
-from protean import loop
+from protean import beat
+from protean.dry import REPO, ScriptedRunner, make_workspace
 from protean.graph import director, gate, worker
 from protean.graph.budget import Caps
-from protean.dry import REPO, ScriptedRunner, make_workspace
 from protean.state import (
-    DIRECTOR, HOLD, MOVE_KINDS, PLAN, RUNTIME, Decision, Held, Idea, Move, OpenItem, Predicate, Root, Task, Thought,
-    Unit, add_question, append_log, append_transcript, save, set_current,
+    DIRECTOR,
+    HOLD,
+    MOVE_KINDS,
+    PLAN,
+    RUNTIME,
+    Asked,
+    Decision,
+    Held,
+    Idea,
+    Move,
+    OpenItem,
+    Predicate,
+    Root,
+    Task,
+    Thought,
+    Unit,
+    add_question,
+    append_log,
+    append_transcript,
+    save,
+    set_current,
 )
 
 UNIT = {"id": "u-2", "intent": "write b.txt", "predicates": [{"kind": "file_exists", "args": {"path": "b.txt"}}]}
@@ -176,7 +195,7 @@ def test_the_reader_s_one_line_note_reaches_the_thinker_and_its_brief_hunks_rece
     if path == "refused in its call":  # auto: the gate refuses inside the thinker's call, which retries once
         runner = ScriptedRunner([_said({"task": [BRANCH], "state": {"standing": "u-2 renames it.", "open": []}}),
                                  _said(REST)], [], [_reader_says("no")])
-        loop.run_tick(task, Caps(), root, runner)
+        beat.run_tick(task, Caps(), root, runner)
         kind, arrived = "branch", lambda text: f"\n\nYour previous answer was rejected:\n- {refused}\n" in text
     elif path == "refused at its release":  # hold: the approved plan's admission, then the thinker in the same tick
         task.mode = HOLD
@@ -184,7 +203,7 @@ def test_the_reader_s_one_line_note_reaches_the_thinker_and_its_brief_hunks_rece
             "u-2", BRANCH["intent"], [Predicate("file_contains", {"path": "metrics.py", "text": "def mean"},
                                                 parents=["u-1 p1"])], rationale=BRANCH["rationale"])])
         runner = ScriptedRunner([_said(REST)], [], [_reader_says("no")])
-        loop.run_tick(task, Caps(), root, runner)
+        beat.run_tick(task, Caps(), root, runner)
         kind, arrived = "branch", lambda text: json.loads(text)["notes"] == [refused]
     else:  # the candidate weakened a protected path: rejected on its last attempt, the thinker moves next tick
         task.units.append(Unit("u-2", "write b.txt", [Predicate("file_exists", {"path": "b.txt"})]))
@@ -192,7 +211,7 @@ def test_the_reader_s_one_line_note_reaches_the_thinker_and_its_brief_hunks_rece
                    "result": "wrote b.txt", "total_cost_usd": 0.5}
         runner = ScriptedRunner([_said(REST)], [weakens], [_reader_says("yes", kind="weakened assertions")])
         for _ in range(2):
-            loop.run_tick(task, Caps(max_attempts_per_unit=1), root, runner)
+            beat.run_tick(task, Caps(max_attempts_per_unit=1), root, runner)
         kind, arrived = "weakening", lambda text: json.loads(text)["units"][1]["summary"].endswith(
             f" [grade: weakened tests/check.txt: weakened assertions: {NOTE}]")
     stdins = {ScriptedRunner.seat(argv): stdin for argv, stdin, _, _ in runner.calls}  # each seat's last message
@@ -206,7 +225,7 @@ def test_the_reader_s_one_line_note_reaches_the_thinker_and_its_brief_hunks_rece
     assert (call.session_id, call.tokens["input"]) == ("READER-SESSION-MARK", 777123)
 
 
-# Decode: exactly one of the five moves plus `state`.
+# Decode: exactly one of the six moves plus `state`.
 
 def test_decode_accepts_each_move_with_its_state(task: Task):
     ideas, errors = _decode({"ideas": _ideas(3), "state": STATE}, task)
@@ -224,7 +243,26 @@ def test_decode_accepts_each_move_with_its_state(task: Task):
     assert (asked.kind, asked.question) == ("ask", "which folder?")
     rest = _decode('Resting. {"rest": true, "state": {"standing": " All done for now. ", "open": []}}', task)[0]
     assert (rest.kind, rest.standing, rest.open) == ("rest", "All done for now.", [])
-    assert MOVE_KINDS == ("ideas", "explore", "task", "ask", "rest")
+    task.units[0].asked = [Asked("which folder holds a.txt?", 1)]  # beat SPEC decision 11: the sixth move
+    replied = _decode({"reply": {"unit": "u1", "answer": " the root \n, next to README.md "}, "state": STATE}, task)[0]
+    assert (replied.kind, replied.unit, replied.answer, replied.fire) == (
+        "reply", "u1", "the root \n, next to README.md", ["worker"])
+    assert MOVE_KINDS == ("ideas", "explore", "task", "ask", "rest", "reply", "connect")  # the connectors SPEC
+
+
+@pytest.mark.parametrize("value, error", [
+    ("the root", 'reply must be {"unit": "<unit id>", "answer": "..."}'),
+    ({"unit": "u1"}, 'reply must be {"unit": "<unit id>", "answer": "..."}'),
+    ({"unit": "u9", "answer": "the root"}, "reply names 'u9', which is no unit in the session"),
+    ({"unit": "u1", "answer": "the root"}, "reply names u1, whose worker asked no open question"),
+    ({"unit": "u1", "answer": "  "}, "reply.answer must be non-empty text"),
+    ({"unit": "u1", "answer": "a\nb\nc\nd\ne\nf"}, "reply.answer must be at most 5 lines and 1000 characters"),
+], ids=["not an object", "no answer", "an unknown unit", "no open question", "an empty answer", "six lines"])
+def test_decode_refuses_a_reply_that_answers_no_open_question_or_is_too_long(task: Task, value: object, error: str):
+    if error.startswith("reply.answer"):
+        task.units[0].asked = [Asked("which folder?", 1)]
+    reply, errors = _decode({"reply": value, "state": STATE}, task)
+    assert reply is None and error in errors, errors
 
 
 def test_a_status_carried_in_a_task_move_is_ignored(task: Task):
@@ -237,8 +275,8 @@ SIX = "One. Two. Three. Four. Five. Six."
 
 
 @pytest.mark.parametrize("obj, error", [
-    ({"ask": "which?", "rest": True, "state": STATE}, "the reply must carry exactly one move of ideas, explore, task, "
-                                                      "ask, rest; it carried ['ask', 'rest']"),
+    ({"ask": "which?", "rest": True, "state": STATE}, ("the reply must carry exactly one move of ideas, explore, task, "
+                                                      "ask, rest, reply; it carried ['ask', 'rest']")),
     ({"state": STATE}, "it carried none"),
     ({"rest": True}, "the reply must carry state"),
     ({"rest": True, "state": STATE, "done": True}, "drop 'done'"),
@@ -337,6 +375,10 @@ def test_the_thinker_prompt_names_the_five_moves_state_and_the_rules_of_a_task_m
     (state_rule,) = [line for line in lines if line.startswith('`state` is `{"standing"')]
     assert "at most 5 plain sentences" in state_rule and "no jargon" in state_rule and "no file paths" in state_rule
     assert "never holds `decided` or `moves`" in state_rule
+    # The math line came with decision 14 of SPEC-modes (2026-11-19), which the operator approved.
+    (math_rule,) = [line for line in lines if line.startswith("Math: ")]
+    assert "text for the operator as LaTeX" in math_rule and r"between `\(` and `\)`" in math_rule
+    assert r"between `\[` and `\]`" in math_rule and "In your JSON reply, write each backslash twice" in math_rule
     assert "no progress" in prompt and "unchanged" in prompt
     (ideas_rule,) = [line for line in lines if line.startswith('- `{"ideas"')]
     (rest_rule,) = [line for line in lines if line.startswith('- `{"rest"')]
@@ -350,8 +392,8 @@ def test_the_thinker_prompt_names_the_five_moves_state_and_the_rules_of_a_task_m
 KINDS = [  # the three predicate lines `director.md` carried when it retired (order 2), word for word
     '- `{"kind": "file_exists", "args": {"path": "relative/path"}}`',
     '- `{"kind": "file_contains", "args": {"path": "relative/path", "text": "exact substring"}}`',
-    '- `{"kind": "command", "args": {"cmd": "uv run pytest -q", "expect_exit": 0}, "protected": ["tests"]}` — run in '
-    'the clone after the worker finishes; `protected` is explained below',
+    ('- `{"kind": "command", "args": {"cmd": "uv run pytest -q", "expect_exit": 0}, "protected": ["tests"]}` — run in '
+    'the clone after the worker finishes; `protected` is explained below'),
 ]
 
 

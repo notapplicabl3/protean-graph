@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import pytest
 
-from protean import loop, state
+from protean import beat, state
 from protean.dry import ScriptedRunner
 from protean.graph import console, questions
 from protean.graph.budget import Caps
@@ -34,7 +34,7 @@ def parked(tmp_path, root: Root) -> tuple[Root, Task]:
 def test_an_offline_close_ends_the_parked_session_for_good(parked: tuple[Root, Task]):
     root, task = parked
     (open_question,) = state.open_questions(task)
-    event = loop.offline_op(root, Caps(), "close", {})
+    event = beat.offline_op(root, Caps(), "close", {})
     assert event == {"event": "close", "actor": "console", "live": False, "superseded": [open_question.id],
                      "held": "plan (u-1)"}
     saved = state.load(root, task.id)
@@ -49,7 +49,7 @@ def test_an_offline_close_ends_the_parked_session_for_good(parked: tuple[Root, T
 
 def test_a_closed_session_refuses_every_operation_and_a_resume(parked: tuple[Root, Task]):
     root, task = parked
-    loop.offline_op(root, Caps(), "close", {})
+    beat.offline_op(root, Caps(), "close", {})
     closed = state.load(root, task.id)
     for op, body in [("pause", {}), ("resume", {}), ("stop", {}), ("think", {"text": "more"}),
                      ("answer", {"id": "q1", "text": "a.txt"}), ("extend", {"usd": 1.0}), ("mode", {"mode": "auto"}),
@@ -58,7 +58,7 @@ def test_a_closed_session_refuses_every_operation_and_a_resume(parked: tuple[Roo
             console.check(closed, op, body, True)
         assert refused.value.status == 409 and "is closed (closed)" in str(refused.value), op
     runner = ScriptedRunner([], [], [])
-    resumed = loop.resume(root, Caps(), runner, unattended=0.0, notify=None)
+    resumed = beat.resume(root, Caps(), runner, unattended=0.0, notify=None)
     assert (resumed.terminal, resumed.stop_reason, runner.calls) == ("stopped", "closed", [])
     assert state.read_log(root, task.id)[-1]["event"] == "close"  # a resume of a closed session logs nothing
 

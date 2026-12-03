@@ -5,10 +5,11 @@ build-backend = "hatchling.build"
 [project]
 name = "protean"
 version = "0.1.0"
-description = "PROTEAN — a small loop around Claude Code: a thinker seat moves a thought forward one move at a time, a contained editor does each unit in a clone, a grader verifies, a console carries the operator's thoughts and answers."
+description = "PROTEAN — a small graph around Claude Code: a thinker seat moves a thought forward one move at a time, a contained editor does each unit in a clone, a grader verifies, a console carries the operator's thoughts and answers."
 requires-python = ">=3.13"
 dependencies = [
     "pydantic==2.13.5",
+    "pypdf==7.1.1",
     "PyYAML==6.0.3",
 ]
 
@@ -18,6 +19,7 @@ protean = "protean.cli:main"
 [dependency-groups]
 dev = [
     "pytest==9.1.1",
+    "ruff==0.17.6",
 ]
 
 [tool.hatch.build.targets.wheel]
@@ -28,6 +30,23 @@ testpaths = ["tests"]
 # tests/protean/ is a package named like the source package; importlib mode keeps
 # `import protean` resolving to src/protean instead of the tests directory.
 addopts = "--import-mode=importlib --strict-markers"
+
+[tool.ruff]
+# The lint guard: tests/protean/test_lint.py runs `ruff check src tests` with the default rules of this version.
+# The formatter is not used. The line length is the one that the code uses, and the import sort wraps at it.
+line-length = 120
+
+[tool.ruff.lint]
+# Each rule below is off, with its reason.
+ignore = [
+    # The code reads the result of each run and wants no raise. Ruff's own fix only adds `check=False`, which
+    # changes nothing, and ruff does not apply it by itself. The rule is off so that 38 calls do not carry that word.
+    "PLW1510",
+    # The callers catch ValueError for a value of the wrong type; a change to TypeError by hand goes past them.
+    "TRY004",
+    # On an empty sequence, `next()` raises StopIteration where `[0]` raises IndexError.
+    "RUF015",
+]
 
 [tool.run_checks]
 # The maintainer's run_checks runner: the battery outruns the runner's 60 s default (the spec's bound is 120 s; the measured time lives in docs/STATE.md).

@@ -16,7 +16,7 @@ from collections.abc import Iterator
 
 import pytest
 
-from protean import loop, state
+from protean import beat, state
 from protean.graph import console, history, lobby
 from protean.graph.budget import Caps
 from protean.state import Root, Task, load, save, set_current
@@ -57,12 +57,12 @@ def test_offline_a_failed_save_lands_nothing_and_the_retry_lands_once(root: Root
 
     monkeypatch.setattr(state, "_write_atomic", broken)
     with pytest.raises(OSError) as failed:
-        loop.offline_op(root, Caps(), op, dict(body))
+        beat.offline_op(root, Caps(), op, dict(body))
     assert not isinstance(failed.value, console.Unlogged)  # a failed save: nothing landed, and it says so
     assert root.task_file(TASK_ID).read_bytes() == record and root.log_file(TASK_ID).read_bytes() == log
     monkeypatch.setattr(state, "_write_atomic", real)
-    event = loop.offline_op(root, Caps(), op, dict(body))
-    assert loop.offline_op(root, Caps(), op, dict(body)) == event  # the retry of the same request replays it
+    event = beat.offline_op(root, Caps(), op, dict(body))
+    assert beat.offline_op(root, Caps(), op, dict(body)) == event  # the retry of the same request replays it
     saved = load(root, TASK_ID)
     assert [(r.request_id, r.event) for r in saved.requests] == [(body["request_id"], event)]
     logged = [e for e in state.read_log(root, TASK_ID) if e.get("request_id") == body["request_id"]]
@@ -91,7 +91,7 @@ def test_a_view_written_ahead_of_a_failed_commit_is_never_read_as_state(root: Ro
         assert "decide this" in root.thought_file(TASK_ID).read_text(encoding="utf-8")  # the view is ahead
         disk = load(root, TASK_ID)
         assert (disk.thoughts, disk.decided, disk.requests) == ([], [], [])  # the record is not
-        assert (task.thoughts, task.decided, task.requests) == ([], [], [])  # and neither is the loop's copy
+        assert (task.thoughts, task.decided, task.requests) == ([], [], [])  # and neither is the beat's copy
         assert desk.snapshot()["thought"]["decided"] == [] and desk.ops == 0
         status, first = desk.operate("think", body)
         assert status == 200 and desk.operate("think", body) == (200, {"ok": True, "event": first["event"],

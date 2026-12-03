@@ -29,13 +29,30 @@ from protean import cli, dry, state
 from protean.dry import REPO, ScriptedRunner, make_workspace
 from protean.graph import console, director, graph
 from protean.graph.budget import Caps
-from protean.state import (EXPLORE, RUNTIME, Decision, Held, Idea, Move, OpenItem, Root, Task, Thought, add_question,
-                           load, save, set_current)
+from protean.state import (
+    EXPLORE,
+    RUNTIME,
+    Decision,
+    Held,
+    Idea,
+    Move,
+    OpenItem,
+    Root,
+    Task,
+    Thought,
+    add_question,
+    load,
+    save,
+    set_current,
+)
 
 TEMPLATE = REPO / "brain" / "protean"
 SNAPSHOT_KEYS = {"task", "thought", "workspace", "project", "live", "tick", "terminal", "stop_reason", "paused", "mode",
                  "held", "awaiting_thought", "doing", "fired", "cost_usd", "ceilings", "prices", "units", "moves",
-                 "artifacts", "questions", "thoughts", "capabilities", "graph"}
+                 "artifacts", "questions", "thoughts", "capabilities", "graph", "delivered",
+                 "landed", "accepted", "order", "connectors"}  # `landed` joined with build 2 of self-sufficiency (landing), on the operator's go;
+# `order` (the order in flight, null when none is) with the factory connector; `connectors` (the shell of each
+# connector that is on, empty when none is) with the connectors node
 
 
 def _reply(obj: dict, cost: float = 0.1) -> dict:
@@ -110,7 +127,7 @@ def test_a_think_marked_decide_adds_the_operators_decision_verbatim_in_the_same_
         disk = load(root, task.id)
         assert [t.text for t in disk.thoughts] == [said]
         assert [asdict(d) for d in disk.decided] == [{"text": said, "created": disk.thoughts[0].created, "think": 1}]
-        assert task.decided == disk.decided  # the loop's copy holds it too
+        assert task.decided == disk.decided  # the beat's copy holds it too
         assert console.request(root, task.id, "POST", "/think", {"text": "keep it short"})[0] == 200
         assert len(load(root, task.id).decided) == 1  # a thought without `decide` is direction, never a decision
 
@@ -196,7 +213,8 @@ def test_the_snapshot_carries_the_thought_record_the_moves_the_thoughts_and_the_
     assert snap["awaiting_thought"] is True and snap["fired"] is None  # no tick has run on this record
     assert len(snap["graph"]["nodes"]) == len(graph.NODES) and list(snap["graph"]["shapes"]) == list(graph.SHAPES)
     assert snap["held"] == {"kind": "explore", "approved": False, "thoughts": 1, "move": "m6", "brief": "try docs"}
-    assert snap["moves"] == [
+    # Every move carries its `standing` (2026-11-18): these moves were built with none, so each is "".
+    assert snap["moves"] == [{**move, "standing": ""} for move in [
         {"id": "m1", "kind": "ideas", "line": "ideas i1, i2, i3", "cost_usd": 0.1, "outcome": "proposed",
          "ideas": [asdict(idea) for idea in ideas]},
         {"id": "m2", "kind": "explore", "line": "try the root", "cost_usd": 0.5, "outcome": "landed",
@@ -205,7 +223,7 @@ def test_the_snapshot_carries_the_thought_record_the_moves_the_thoughts_and_the_
         {"id": "m3", "kind": "task", "line": "task u-1", "cost_usd": 0.6, "outcome": "u-1 passed",
          "branch": "task/task-20261017T090000", "units": ["u-1"]},
         {"id": "m4", "kind": "ask", "line": "which name?", "cost_usd": 0.1, "outcome": "answered", "question": "q1"},
-        {"id": "m5", "kind": "rest", "line": "rest", "cost_usd": 0.1, "outcome": "rested"}]
+        {"id": "m5", "kind": "rest", "line": "rest", "cost_usd": 0.1, "outcome": "rested"}]]
 
 
 # --- the CLI (decision 11) ---

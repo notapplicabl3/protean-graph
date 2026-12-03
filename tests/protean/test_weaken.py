@@ -19,7 +19,7 @@ from pathlib import Path
 
 import pytest
 
-from protean import loop, state
+from protean import beat, state
 from protean.dry import FIXTURES, REPO, ScriptedRunner, make_workspace, read_jsonl, scenario_runner
 from protean.graph import director, gate, grade, reader, worker
 from protean.graph.budget import Caps
@@ -162,7 +162,7 @@ def test_a_retained_command_without_protected_paths_goes_back_to_the_thinker_bef
     bare = {**U1, "predicates": [U1["predicates"][0],
                                  {k: v for k, v in U1["predicates"][1].items() if k != "protected"}]}
     runner = ScriptedRunner([_reply({"task": [bare]}), _reply({"task": [U1]}), _reply({"rest": True})], [W_CALC])
-    task = loop.run("g", workspace, root, Caps(), runner, unattended=0.0, notify=None)
+    task = beat.run("g", workspace, root, Caps(), runner, unattended=0.0, notify=None)
     assert _seats(runner) == ["director", "director", "worker", "director"]  # no worker call until corrected
     first, retry = _messages(runner, "director")[:2]
     assert retry == first + (f"\n\nYour previous answer was rejected:\n- unit 'u-1': p2 command: {NEEDS}\n"
@@ -178,7 +178,7 @@ def test_the_weaken_scenario_rejects_the_weakened_candidate_and_pays_only_where_
 ):
     root, workspace = env
     spy = Spy(scenario_runner("weaken"))
-    task = loop.run("weaken", workspace, root, Caps(), spy, unattended=0.0, notify=None)
+    task = beat.run("weaken", workspace, root, Caps(), spy, unattended=0.0, notify=None)
     assert _rested(task) and [(u.id, u.status, u.attempts, u.integrated) for u in task.units] == [
         ("u-1", "passed", 1, True), ("u-2", "passed", 2, True), ("u-3", "passed", 1, True)]
     # one reader call per candidate that touched a protected path; none for u-2 attempt 2, which touched none
@@ -257,7 +257,7 @@ def test_a_reader_call_that_gives_no_verdict_never_integrates_and_the_retry_is_t
     task = _saved_task(root, workspace)
     runner = ScriptedRunner([_reply({"task": [U1, U2]})], [W_CALC, W_WEAK, W_SUB], [answer])
     for _ in range(3):
-        loop.run_tick(task, Caps(), root, runner)
+        beat.run_tick(task, Caps(), root, runner)
     u1, u2 = task.units
     assert (u2.status, u2.attempts, u2.integrated, u2.candidate) == ("pending", 1, False, None)
     assert task.accepted == u1.candidate == _git(workspace, "rev-parse", f"task/{TASK_ID}")
@@ -270,7 +270,7 @@ def test_a_reader_call_that_gives_no_verdict_never_integrates_and_the_retry_is_t
         "protected": ["tests"], "touched": ["tests/test_calc.py"], "result": "unchecked", "checks": ["u-1 p2"],
         "reason": reason, "kind": None, "note": note, "call": call.id})
     assert u2.summary.endswith(f"[grade: {note}]")
-    loop.run_tick(task, Caps(), root, runner)  # attempt 2 touches calc.py only: no reader call, integrated
+    beat.run_tick(task, Caps(), root, runner)  # attempt 2 touches calc.py only: no reader call, integrated
     assert (u2.status, u2.attempts, u2.integrated) == ("passed", 2, True) and _seats(runner).count("reader") == 1
     retry = _messages(runner, "worker")[2]
     assert FINDING.format("could not run") in retry and f"- note: {json.dumps(note)}\n" in retry
@@ -288,9 +288,9 @@ def test_an_interrupted_weakening_call_books_its_cap_before_the_interruption_pro
         return scripted(argv, stdin, cwd, timeout)
 
     for _ in range(2):
-        loop.run_tick(task, Caps(), root, runner)
+        beat.run_tick(task, Caps(), root, runner)
     with pytest.raises(KeyboardInterrupt):
-        loop.run_tick(task, Caps(), root, runner)
+        beat.run_tick(task, Caps(), root, runner)
     saved = load(root, TASK_ID)
     assert saved.cost_usd == pytest.approx(0.2 + 0.5 + 0.5 + 1.5)  # director, two workers, the reader's cap
     assert (saved.calls[-1].seat, saved.calls[-1].outcome, saved.calls[-1].booked) == ("reader", "interrupted", True)
@@ -309,7 +309,7 @@ def test_the_reader_is_never_paid_for_a_candidate_a_free_check_already_rejects(e
                                   "tests/test_calc.py": TEST_CALC.replace("== 5", "== 6")}}
     runner = ScriptedRunner([_reply({"task": [U1, mul]}), _reply({"ask": "u-2 failed: replan?"})],
                             [W_CALC, W_WEAK, breaks], [])  # any reader call would find no answer and raise
-    task = loop.run("g", workspace, root, Caps(), runner, unattended=0.0, notify=None)
+    task = beat.run("g", workspace, root, Caps(), runner, unattended=0.0, notify=None)
     assert task.terminal == "interrupted" and [u.status for u in task.units] == ["passed", "failed"]
     assert "reader" not in _seats(runner) and _events(root, task.id, "weakening") == []
     accepted, own, broke = _events(root, task.id, "verdict")
@@ -346,7 +346,7 @@ def test_a_branching_candidate_is_not_checked_against_its_excused_parents_protec
     admit = _read(json.dumps({"verdict": "yes", "note": "the same test under a new name"}))
     runner = ScriptedRunner([_reply({"task": [U1]}), _reply({"task": [move]}), _reply({"rest": True})],
                             [W_CALC, w_move], [admit])
-    task = loop.run("g", workspace, root, Caps(), runner, unattended=0.0, notify=None)
+    task = beat.run("g", workspace, root, Caps(), runner, unattended=0.0, notify=None)
     assert _rested(task) and [(u.id, u.status) for u in task.units] == [("u-1", "passed"), ("u-2", "passed")]
     # the branch admission is the only reader call: the rename touched tests/, but only the excused parent named it
     assert _seats(runner) == ["director", "worker", "director", "reader", "worker", "director"]
@@ -427,7 +427,7 @@ def test_the_weakening_call_is_clipped_and_booked_like_any_reader_call_and_none_
         "weakened", "weakened assertions")
     assert task.cost_usd == pytest.approx(23.82) and load(root, task.id).calls[-1].booked  # booked at once, saved
     assert (check.call.seat, check.call.unit, check.call.attempt) == ("reader", "u-2", 2)
-    from protean.state import Call  # noqa: PLC0415 — one booked reader call that leaves $0.40 of the reader's budget
+    from protean.state import Call  # one booked reader call that leaves $0.40 of the reader's budget
     task.calls.append(Call(id="c-r", seat="reader", attempt=1, cap_usd=3.0, outcome="ok", charge_usd=6.55, booked=True))
     floor = gate.weakening(task, u2, workspace, tip, cand, {}, Caps(), root, runner)
     assert len(runner.calls) == 1 and floor.rejects and (floor.result, floor.reason, floor.call, floor.note) == (

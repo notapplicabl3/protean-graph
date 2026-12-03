@@ -1,0 +1,106 @@
+{
+ "order": "ord-20261117-120000-dry1",
+ "batches": [
+  {
+   "after": "submit",
+   "events": [
+    {
+     "type": "step",
+     "state": "survey"
+    }
+   ],
+   "status": {
+    "state": "survey",
+    "step": "survey",
+    "spend": {
+     "cost_usd": 0.8,
+     "agents": 2,
+     "minutes": 3.0
+    },
+    "summary": "The order is survey. 0 units are done, 2 run, 0 wait on a question, 0 failed."
+   }
+  },
+  {
+   "after": "ack",
+   "events": [
+    {
+     "type": "question",
+     "question": {
+      "id": "q1",
+      "unit": "survey-1",
+      "lane": "",
+      "level": "driver",
+      "state": "open",
+      "question": "Does the scan cover the tests folder too?",
+      "context": "The charter names every file. The tests folder holds fixtures with old notes on purpose.",
+      "options": [
+       "yes",
+       "no"
+      ],
+      "suggested": "no",
+      "reversible": true,
+      "default": "no"
+     }
+    }
+   ],
+   "status": {
+    "state": "work",
+    "step": "work",
+    "counts": {
+     "units": {
+      "done": 2,
+      "running": 1,
+      "waiting": 1
+     }
+    },
+    "spend": {
+     "cost_usd": 2.4,
+     "agents": 5,
+     "minutes": 11.0
+    },
+    "summary": "The order is work. 2 units are done, 1 run, 1 wait on a question, 0 failed. 1 question waits for the driver."
+   }
+  },
+  {
+   "after": "answer q1",
+   "events": [
+    {
+     "type": "step",
+     "state": "assemble"
+    },
+    {
+     "type": "shipped",
+     "counts": {
+      "found": 1,
+      "confirmed": 1
+     },
+     "files": [
+      "report.md"
+     ],
+     "branch": ""
+    }
+   ],
+   "status": {
+    "state": "shipped",
+    "step": "shipped",
+    "counts": {
+     "units": {
+      "done": 5
+     }
+    },
+    "spend": {
+     "cost_usd": 4.75,
+     "agents": 8,
+     "minutes": 19.5
+    },
+    "summary": "The order is shipped. 5 units are done, 0 run, 0 wait on a question, 0 failed."
+   }
+  }
+ ],
+ "files": {
+  "report.md": "# Report of order ord-20261117-120000-dry1\n\nOne finding, confirmed.\n\n1. README.md, line 1: the title names a dry workspace that the project no longer has.\n"
+ },
+ "notes": [
+  "The tests folder was left out, as the driver answered."
+ ]
+}

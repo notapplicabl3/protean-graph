@@ -6,7 +6,7 @@ as written, and the editor's transcript from `transcript.jsonl` while a worker r
 history entry), a read of one document a session branch committed (`/file`), one bounded page of the log or the
 transcript (`/history`, `graph/history.py`), and operations in: pause,
 resume, stop, think, answer, extend, mode, approve. An operation never reaches a node: it is validated, recorded in
-`task.json`, logged with `actor: "console"`, and the loop reads that state at the tick boundary. `extend` is the only
+`task.json`, logged with `actor: "console"`, and the beat reads that state at the tick boundary. `extend` is the only
 operation that widens a ceiling, and it never touches a per-call cap. A `think` is the operator's thought; marked `decide`, it is
 also their decision, the only way an entry enters `decided`. A think or an answer may carry a client's `request_id`:
 the first acceptance is kept in the session's ledger (`Task.requests`) by the save that lands it, and the same request
@@ -31,19 +31,19 @@ import subprocess
 import tempfile
 import threading
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Collection, Iterator
 from contextlib import contextmanager
 from dataclasses import asdict
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
 from protean import state
-from protean.graph import budget, graph, history, memory, worker
+from protean.graph import budget, files, grade, graph, history, memory, worker
 from protean.graph.budget import Caps
-from protean.state import EXPLORE, HOLD, MODES, PLAN, Decision, Held, Move, Request, Root, Task, Thought
+from protean.state import EXPLORE, HOLD, MODES, ORDER, PLAN, Decision, Held, Move, Request, Root, Task, Thought
 
 HOST = "127.0.0.1"  # an invariant, not a setting: another device reaches the brain through tailscale, never a bind
 UNATTENDED_SECONDS = 1800  # the session's default, not the operator's number: no client in that time -> park
@@ -51,7 +51,8 @@ OPS = ("pause", "resume", "stop", "think", "answer", "extend", "mode", "approve"
 LIVE_ONLY = ("pause", "resume", "stop")
 # What this brain serves beyond the frozen contract, in every snapshot (record redesign, 2026-10-26); a client uses a
 # field or route only when its name is here, and ignores a name it does not know.
-CAPABILITIES = ("request_id", "history", "stream_offsets", "walk")
+CAPABILITIES = ("request_id", "history", "stream_offsets", "walk", "beat", "files")  # `POST /think` takes `files`
+CONNECTORS = "connectors"  # one more capability, only when a connector is on (`graph/connectors.py`)
 IDENTIFIED = ("think", "answer")  # the operations a client may name with a `request_id`
 REQUEST_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
 BODY_LIMIT = 64 * 1024
@@ -69,7 +70,7 @@ def _silent(_: str) -> None:
 
 
 def _now() -> str:
-    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+    return datetime.now(UTC).isoformat(timespec="seconds")
 
 
 class Refused(ValueError):
@@ -121,28 +122,42 @@ def ceilings(task: Task, caps: Caps) -> dict[str, Any]:
             # The reader's own budget (2026-10-20): its spend is in `cost_usd` but not in `counted_usd`, which is what
             # the allowance stops; `reader_usd` is what the reader has spent of `reader_max_usd`.
             "reader_max_usd": caps.reader_max_usd, "reader_usd": budget.reader_usd(task),
+            # The describer's own budget (2026-11-08), by the reader's rule: booked in `cost_usd`, never counted.
+            "describer_call_usd": caps.describer_call_usd, "describer_max_usd": caps.describer_max_usd,
+            "describer_usd": budget.describer_usd(task),
+            # The connectors' cost figure for the session's orders (a service's estimate), by the reader's rule:
+            # booked in `cost_usd`, never counted.
+            "connectors_usd": budget.connectors_usd(task),
             "counted_usd": budget.counted_usd(task)}
 
 
 def prices(caps: Caps) -> dict[str, dict[str, float] | None]:
     """Each seat's prices in USD per million tokens, from the model it is pinned to; None for a model config prices
     nothing for. The brain prices nothing itself: the app estimates the call in flight from these."""
-    models = {"director": caps.director_model, "worker": caps.worker_model, "reader": caps.reader_model}
+    models = {"director": caps.director_model, "worker": caps.worker_model, "reader": caps.reader_model,
+              "describer": caps.describer_model}
     return {seat: dict(caps.prices[model]) if model in caps.prices else None for seat, model in models.items()}
 
 
 def held_view(held: Held | None) -> dict[str, Any] | None:
     """What is held for `approve`, as a client sees it: a plan's units (id, intent, summary, needs, predicates), a
-    retry's unit and attempt, or an explore's move and brief, with `thoughts`, how many the session had when it was
-    held (the record's `Held.directions`); None when nothing is."""
+    retry's unit and attempt, an explore's move and brief, or an order's move, connector, rows and limits (and the
+    order's one unit in `units`, as a plan's), with `thoughts`, how many the session had when it was held (the
+    record's `Held.directions`); None when nothing is."""
     if held is None:
         return None
     view: dict[str, Any] = {"kind": held.kind, "approved": held.approved, "thoughts": held.directions}
+    units = [{"id": u.id, "intent": u.intent, "summary": u.plain_summary, "needs": list(u.needs),
+              "predicates": [state.predicate_view(p) for p in u.predicates]} for u in held.units]
     if held.kind == PLAN:
-        view["units"] = [{"id": u.id, "intent": u.intent, "summary": u.plain_summary, "needs": list(u.needs),
-                          "predicates": [state.predicate_view(p) for p in u.predicates]} for u in held.units]
+        view["units"] = units
     elif held.kind == EXPLORE:
         view.update(move=held.move, brief=held.brief)
+    elif held.kind == ORDER:
+        view.update(move=held.move, connector=held.connector, rows=copy.deepcopy(held.rows),
+                    limits=dict(held.limits))
+        if units:
+            view["units"] = units
     else:
         view.update(unit=held.unit, attempt=held.attempt)
     return view
@@ -153,26 +168,28 @@ def held_event(held: Held) -> dict[str, Any]:
     the explore's move."""
     if held.kind == PLAN:
         return {"kind": held.kind, "units": [u.id for u in held.units]}
-    if held.kind == EXPLORE:
+    if held.kind in (EXPLORE, ORDER):
         return {"kind": held.kind, "move": held.move}
     return {"kind": held.kind, "unit": held.unit, "attempt": held.attempt}
 
 
 def held_label(held: Held) -> str:
-    """A held progression in a few words: `plan (u-1, u-2)`, `retry of u-1 (attempt 2)` or `explore m2`."""
+    """A held progression in a few words: `plan (u-1, u-2)`, `retry of u-1 (attempt 2)`, `explore m2` or `order
+    m3`."""
     if held.kind == PLAN:
         return f"plan ({', '.join(u.id for u in held.units)})"
-    if held.kind == EXPLORE:
-        return f"explore {held.move}"
+    if held.kind in (EXPLORE, ORDER):
+        return f"{held.kind} {held.move}"
     return f"retry of {held.unit} (attempt {held.attempt})"
 
 
 def move_view(move: Move) -> dict[str, Any]:
-    """One move as a client sees it: id, kind, line, cost and outcome, then only the pointers it carries (an explore's
-    branch, brief and report, a task's branch and units, an ask's question, an ideas move's items); a report always
-    rides with `unverified: true`, since nothing grades an explore."""
+    """One move as a client sees it: id, kind, line, cost, outcome and the standing as it left it (`""` on a record
+    from before the field), then only the pointers it carries (an explore's branch, brief and report, a task's branch
+    and units, an ask's question, an ideas move's items, a reply's unit and answer); a report always rides with
+    `unverified: true`, since nothing grades an explore."""
     view: dict[str, Any] = {"id": move.id, "kind": move.kind, "line": move.line, "cost_usd": move.cost_usd,
-                            "outcome": move.outcome}
+                            "outcome": move.outcome, "standing": move.standing}
     if move.branch:
         view["branch"] = move.branch
     if move.units:
@@ -185,7 +202,36 @@ def move_view(move: Move) -> dict[str, Any]:
         view["brief"] = move.brief
     if move.report is not None:
         view.update(report=move.report, unverified=True)
+    if move.unit:  # a reply's unit, or an order's
+        view["unit"] = move.unit
+    if move.kind == "reply" and (move.unit or move.question):
+        view["answer"] = move.answer
+    if move.connector:
+        view["connector"] = move.connector
+    if move.order:
+        view["order"] = move.order
+    if move.answers:
+        view["answers"] = copy.deepcopy(move.answers)
     return view
+
+
+def order_view(task: Task) -> dict[str, Any] | None:
+    """The order in flight as a client sees it, from the service's status as the brain last read it: `connector`,
+    `move`, `id` (null before the submit is confirmed), `state`, `rows` (what its connector shows of it, each a `label`
+    and a `text`), `spend`, `limits` (the config's, which the submit carried), `questions` (the open ones, each with the
+    thinker's `reply` once it gave one), `summary` and `reachable` (whether the service answered the last request);
+    None when no order is in flight."""
+    order = task.order
+    if order is None or order.stage not in ("pending", "submitted", "shipped"):
+        return None
+    status = order.status or {}
+    return {"connector": order.connector, "move": order.move, "id": order.id,
+            "state": status.get("state") or order.stage, "rows": copy.deepcopy(order.rows),
+            "spend": copy.deepcopy(status.get("spend") or {}), "limits": dict(order.limits),
+            "questions": [{"id": q.id, "question": q.question, "context": q.context, "options": list(q.options),
+                           "suggested": q.suggested, "reversible": q.reversible, "default": q.default,
+                           "reply": q.reply} for q in list(order.questions) if not q.closed and not q.sent],
+            "summary": status.get("summary", ""), "reachable": order.reachable}
 
 
 def _tip(workspace: Path, ref: str) -> str:
@@ -222,7 +268,8 @@ def artifacts(task: Task) -> dict[str, Any]:
             branches.append({"branch": f"task/{task.id}", "tip": tip, "paths": paths})
         landed = [m for m in list(task.moves)
                   if m.kind == EXPLORE and m.outcome.startswith("landed") and m.branch and m.paths]
-        for move in sorted(landed, key=_explore_n):
+        reports = [m for m in list(task.moves) if m.kind == "connect" and m.branch and m.paths]
+        for move in sorted(landed, key=_explore_n) + sorted(reports, key=_explore_n):
             tip = _tip(workspace, f"refs/heads/{move.branch}")
             paths = sorted(worker.present_paths(workspace, tip, list(move.paths))) if tip else []
             if paths:
@@ -248,48 +295,61 @@ def doing(task: Task) -> dict[str, Any] | None:
 
 
 def thought_view(thought: Thought) -> dict[str, Any]:
-    """One of the operator's thoughts as a client sees it: `text`, `created`, `actor`, and `request_id` only when the
-    think that landed it carried one."""
+    """One of the operator's thoughts as a client sees it: `text`, `created`, `actor`, `request_id` only when the
+    think that landed it carried one, and `files` (the ids of the session's files that it named) only when it named
+    one."""
     view = asdict(thought)
     if view["request_id"] is None:
         del view["request_id"]
+    if thought.files:
+        view["files"] = list(thought.files)
     return view
 
 
 def fired_view(task: Task) -> dict[str, Any] | None:
-    """The latest tick's firing set as a client sees it (`Task.fired`, as its `fired` event logged it): `tick`, `fire`
-    [{`node`, `move`, `unit`}], `walked` and `walk` (the walk's id; None on a record from before it); None before the
-    first tick and on a record from before the field."""
+    """The latest beat's firing set as a client sees it (`Task.fired`, as its `fired` event logged it): `tick`, `fire`
+    [{`node`, `move`, `unit`}], `walked`, `walk` (the walk's id; None on a record from before it) and `triggers`
+    (empty on a record from before it); None before the first beat and on a record from before the field."""
     fired = task.fired
     return None if fired is None else asdict(fired)
 
 
 def graph_view() -> dict[str, Any]:
     """The node registry as a client draws it (`graph.py`), static for a brain version: `nodes` in declaration order,
-    each with its `id` (the key its edges name), `name`, `fired_by`, `always`, `after`, `before`, `brings`, `within`
-    and `queued`; `fires`, the nodes each move kind fires; and `shapes`, each legal shape of a tick by name with the
-    ids it walks in order (`graph.walk`), so no client re-implements the sort."""
+    each with its `id` (the key its edges name), `name`, `fired_by`, `always`, `after`, `before`, `brings`, `within`,
+    `queued` and `seats`; `fires`, what each move kind fires (a node, or an interrupt that is no node); `shapes`, each
+    legal shape of a beat by name with what it walks in order (`graph.walk`: the phases, and the step phase's nodes),
+    so no client re-implements the sort; and `beat`, the phases in order, each with its `name` and `steps`."""
     return {
         "nodes": [{"id": n.key, "name": n.name, "fired_by": n.fired_by, "always": n.always, "after": list(n.after),
-                   "before": list(n.before), "brings": list(n.brings), "within": list(n.within), "queued": n.queued}
+                   "before": list(n.before), "brings": list(n.brings), "within": list(n.within), "queued": n.queued,
+                   "seats": list(n.seats)}
                   for n in graph.NODES],
         "fires": {kind: list(nodes) for kind, nodes in graph.FIRES.items()},
         "shapes": {name: graph.walk(name) for name in graph.SHAPES},
+        "beat": [{"name": phase.name, "steps": list(phase.steps)} for phase in graph.BEAT],
     }
 
 
-def snapshot(task: Task, caps: Caps, live: bool) -> dict[str, Any]:
+def snapshot(task: Task, caps: Caps, live: bool, *, connectors: list[dict[str, str]] | None = None) -> dict[str, Any]:
     """The session as a client first sees it: the thought record (the operator's thought verbatim, the standing, what is open,
     what they decided), the moves, their thoughts and whether one is awaited; the units with their statuses, the operator's plain
-    summaries and predicates (`retain` shown only when false); cost, each seat's prices, tick, ceilings, open
+    summaries, predicates (`retain` shown only when false) and a worker's open question; cost, each seat's prices, tick, ceilings, open
     questions, the paused flag, the mode, what is held and the model call in flight (`doing`); the latest tick's firing
     set (`fired`) and the node registry (`graph`); the documents its branches committed (`artifacts`, read in the workspace here, so the live, the
-    offline and the final snapshot all carry them); and what this brain serves beyond the frozen contract
-    (`capabilities`)."""
+    offline and the final snapshot all carry them); the current summary of what the session delivered (`delivered`,
+    None before the first); the last landing of the accepted work in the project's repository (`landed`, None before
+    the first); the order in flight (`order`, None when none is); the shell of each connector that is on
+    (`connectors`, `name` and `does`: the caller's `shells`, empty when none is); and what this brain serves beyond the
+    frozen contract (`capabilities`, with `connectors` only when a connector is on). The thought record carries
+    `files`, the ids of the files that the seed named (`Task.thought_files`), only when it named one."""
+    record: dict[str, Any] = {"thought": task.thought, "standing": task.standing,
+                              "open": [asdict(item) for item in list(task.open)],
+                              "decided": [asdict(d) for d in list(task.decided)]}
+    if task.thought_files:
+        record["files"] = list(task.thought_files)
     return {
-        "task": task.id, "thought": {"thought": task.thought, "standing": task.standing,
-                                     "open": [asdict(item) for item in list(task.open)],
-                                     "decided": [asdict(d) for d in list(task.decided)]},
+        "task": task.id, "thought": record,
         "workspace": task.workspace, "project": task.project, "live": live, "tick": task.tick,
         "terminal": task.terminal, "stop_reason": task.stop_reason, "paused": task.paused,
         "mode": task.mode, "held": held_view(task.held), "awaiting_thought": task.awaiting_thought,
@@ -297,14 +357,28 @@ def snapshot(task: Task, caps: Caps, live: bool) -> dict[str, Any]:
         "cost_usd": task.cost_usd, "ceilings": ceilings(task, caps), "prices": prices(caps),
         "units": [{"id": u.id, "intent": u.intent, "summary": u.plain_summary, "status": u.status,
                    "attempts": u.attempts, "needs": list(u.needs), "integrated": u.integrated,
-                   "predicates": [state.predicate_view(p) for p in u.predicates]}
+                   "predicates": [state.predicate_view(p) for p in u.predicates],
+                   "question": asked.text if (asked := state.open_question(u)) is not None else None}
                   for u in list(task.units)],
         "moves": [move_view(move) for move in list(task.moves)],
         "artifacts": artifacts(task),
+        "delivered": None if task.delivered is None else asdict(task.delivered),
+        # The record's tip of `task/<id>`, null until a unit is integrated (a client gates its land press on it).
+        "accepted": state.accepted_work(task),
+        "landed": None if task.landed is None else dict(task.landed),
         "questions": [asdict(q) for q in state.open_questions(task)],
         "thoughts": [thought_view(t) for t in list(task.thoughts)],
-        "capabilities": list(CAPABILITIES),
+        "order": order_view(task),
+        "connectors": [dict(shell) for shell in connectors or []],
+        "capabilities": list(CAPABILITIES) + ([CONNECTORS] if connectors else []),
     }
+
+
+def shells(root: Root) -> list[dict[str, str]]:
+    """The shell of each connector that is on (`connectors.shells`): the snapshot lists them, with the capability
+    `connectors`."""
+    from protean.graph import connectors  # the node imports this module: it is read here, at the call
+    return connectors.shells(root)
 
 
 def _text(body: dict[str, Any], key: str) -> str:
@@ -328,8 +402,33 @@ def _amounts(body: dict[str, Any]) -> tuple[float, int]:
     return float(usd), ticks
 
 
-def check(task: Task, op: str, body: dict[str, Any], live: bool) -> None:
-    """Refuse an operation the task does not admit; changes nothing."""
+def _file_ids(body: dict[str, Any], have: Collection[str], where: str = "the session") -> list[str]:
+    """A think's `files`: absent reads as none; else a list of ids of files that the session has and has not removed
+    (`have`, `session_files`), each kept once in its order. Anything else is a `400`. `where` names the store in that
+    refusal: a chat of the chat home has the store of its thread."""
+    value = body.get("files", [])
+    if not isinstance(value, list) or not all(isinstance(file_id, str) for file_id in value):
+        raise Refused(400, "files must be a list of file ids")
+    unknown = next((file_id for file_id in value if file_id not in have), None)
+    if unknown is not None:
+        raise Refused(400, f"no file {unknown} in {where}")
+    return list(dict.fromkeys(value))
+
+
+def session_files(root: Root, task_id: str, op: str, body: dict[str, Any]) -> set[str]:
+    """The ids that a think may name (`files.ids`): read from the session's index only when the think names a file;
+    else none. An index that cannot be read is refused with the store's status."""
+    if op != "think" or not body.get("files"):
+        return set()
+    try:
+        return files.ids(root, task_id)
+    except files.Refused as refused:
+        raise Refused(refused.status, str(refused)) from None
+
+
+def check(task: Task, op: str, body: dict[str, Any], live: bool, have: Collection[str] = ()) -> None:
+    """Refuse an operation the task does not admit; changes nothing. `have` is the ids of the session's files that a
+    think may name (`session_files`)."""
     if op not in OPS:
         raise Refused(404, f"no operation {op!r}")
     if state.is_closed(task):
@@ -344,6 +443,7 @@ def check(task: Task, op: str, body: dict[str, Any], live: bool) -> None:
         _text(body, "text")
         if not isinstance(body.get("decide", False), bool):
             raise Refused(400, "decide must be true or false")
+        _file_ids(body, have)
     elif op == "mode":
         mode = body.get("mode")
         if mode not in MODES:
@@ -353,6 +453,12 @@ def check(task: Task, op: str, body: dict[str, Any], live: bool) -> None:
     elif op == "approve":
         if task.held is None:
             raise Refused(409, "nothing is held")
+        named = body.get("move")  # optional: the move the press meant; a stale press never releases another
+        if named is not None and (not isinstance(named, str) or not named):
+            raise Refused(400, "move must name the move that the held progression came from")
+        if named is not None and named != task.held.move:
+            raise Refused(409, f"the held {held_label(task.held)} came from {task.held.move or 'no move'}, not from "
+                               f"{named}: nothing is released")
         if task.held.approved:
             raise Refused(409, f"the held {held_label(task.held)} is already approved")
     elif op == "extend":
@@ -378,6 +484,9 @@ def check(task: Task, op: str, body: dict[str, Any], live: bool) -> None:
         if question.reason == "reader_cap" and not (is_yes(text) or is_no(text)):
             raise Refused(409, f"{question.id} holds a reader check at its cap: `yes` asks the reader once more, "
                                "`no` takes the cap hit's path")
+        if question.reason == "order_stopped" and not (is_yes(text) or is_no(text)):
+            raise Refused(409, f"{question.id} holds an order stopped at a ceiling: `yes` extends it once "
+                               "more by the config's ceilings, `no` cancels it")
 
 
 def request_id(op: str, body: dict[str, Any]) -> str | None:
@@ -392,10 +501,14 @@ def request_id(op: str, body: dict[str, Any]) -> str | None:
 
 
 def payload(op: str, body: dict[str, Any]) -> dict[str, Any]:
-    """What identifies an operation besides its id: its fields as received, copied, never trimmed: a think's `text` and
-    `decide` (absent reads as false), an answer's `id` and `text`."""
+    """What identifies an operation besides its id: its fields as received, copied, never trimmed: a think's `text`,
+    `decide` (absent reads as false) and `files` (absent reads as an empty list, so it is kept only when it is not
+    one: a think with no file keeps the identity it had before the field), an answer's `id` and `text`."""
     if op == "think":
-        return copy.deepcopy({"text": body.get("text"), "decide": body.get("decide", False)})
+        found = {"text": body.get("text"), "decide": body.get("decide", False)}
+        if body.get("files", []) != []:
+            found["files"] = body.get("files")
+        return copy.deepcopy(found)
     return copy.deepcopy({"id": body.get("id"), "text": body.get("text")})
 
 
@@ -454,13 +567,15 @@ def relog(root: Root, task: Task, ids: list[str] | None = None) -> list[dict[str
         return written
 
 
-def apply(task: Task, caps: Caps, op: str, body: dict[str, Any], live: bool, now: str | None = None) -> dict[str, Any]:
+def apply(task: Task, caps: Caps, op: str, body: dict[str, Any], live: bool, now: str | None = None, *,
+          have: Collection[str] = ()) -> dict[str, Any]:
     """Check an operation, then record it in `task`; returns the log event, `actor: "console"`. Raises `Refused`.
     A think or an answer that names a `request_id` carries it on its event (and a think on its thought), and the
     session's ledger (`Task.requests`) gains it with its payload and that event, in this same change; the caller has
-    checked for a replay first (`replayed`)."""
+    checked for a replay first (`replayed`). A think that names files (of `have`) keeps their ids on its thought and
+    its event."""
     rid = request_id(op, body)
-    check(task, op, body, live)
+    check(task, op, body, live, have)
     now = now or _now()
     event: dict[str, Any] = {"event": op, "actor": "console", "live": live}
     if op == "pause":
@@ -468,13 +583,15 @@ def apply(task: Task, caps: Caps, op: str, body: dict[str, Any], live: bool, now
     elif op == "resume":
         task.paused = False
     elif op == "think":  # reaches the thinker at its next call and ends a wait for one; `decide` is the operator's decision
-        thought = Thought(text=_text(body, "text"), created=now, request_id=rid)
+        thought = Thought(text=_text(body, "text"), created=now, request_id=rid, files=_file_ids(body, have))
         decide = body.get("decide", False)
         task.thoughts.append(thought)
         task.awaiting_thought = False
         if decide:  # the only writer of `decided`: their text as the thought holds it, its time, its index from 1
             task.decided.append(Decision(text=thought.text, created=now, think=len(task.thoughts)))
         event.update(text=thought.text, index=len(task.thoughts), decide=decide)
+        if thought.files:
+            event["files"] = list(thought.files)
     elif op == "answer":
         question = state.find_question(task, body["id"])
         question.status, question.answer, question.actor = "answered", _text(body, "text"), "console"
@@ -503,6 +620,13 @@ def apply(task: Task, caps: Caps, op: str, body: dict[str, Any], live: bool, now
         for question in superseded:
             question.status, question.disposition = "superseded", "closed"
         event.update(superseded=[q.id for q in superseded], held=held_label(task.held) if task.held else None)
+        if task.order is not None and task.order.stage == "held":  # a held order never leaves the brain
+            task.order.stage = "dropped"
+            for move in task.moves:  # a dropped order's unit never entered the session
+                if move.id == task.order.move:
+                    move.unit = None
+        elif task.order is not None and task.order.stage in ("pending", "submitted", "shipped"):
+            task.order.cancel = True  # the brain sends the cancel once the close has landed (`connectors.close`)
         task.held, task.awaiting_thought, task.paused = None, False, False
         task.terminal, task.stop_reason = "stopped", "closed"
     if rid is not None:
@@ -532,7 +656,7 @@ def describe(event: dict[str, Any]) -> str:
                                                    "`approve`)" if event["mode"] == HOLD else "")
     if op == "approve":
         what = (f"plan ({', '.join(event['units'])})" if event["kind"] == PLAN
-                else f"explore {event['move']}" if event["kind"] == EXPLORE
+                else f"{event['kind']} {event['move']}" if event["kind"] in (EXPLORE, ORDER)
                 else f"retry of {event['unit']} (attempt {event['attempt']})")
         return f"console: approve {what}; released at the tick boundary"
     return f"console: {op}" + (" (holds at the next tick boundary)" if op == "pause" else "")
@@ -542,7 +666,8 @@ def notify(text: str) -> None:
     """One macOS notification through `osascript`; any failure is swallowed, a missed banner never stops a run."""
     script = ["-e", "on run argv", "-e", 'display notification (item 1 of argv) with title "PROTEAN"', "-e", "end run"]
     try:
-        subprocess.run(["osascript", *script, " ".join(text.split())[:240]], capture_output=True, timeout=10)
+        subprocess.run(["osascript", *script, " ".join(text.split())[:240]], capture_output=True, timeout=10,
+                       env=grade.child_env())
     except (OSError, subprocess.SubprocessError):
         pass
 
@@ -705,7 +830,7 @@ def serve_file(req: BaseHTTPRequestHandler, task: Task, query: str) -> None:
 
 
 class Console:
-    """The serving side of one live task, and the waits the loop makes on it at the tick boundary."""
+    """The serving side of one live task, and the waits the beat makes on it at the tick boundary."""
 
     def __init__(self, root: Root, task: Task, caps: Caps, echo: Echo = _silent, unattended: float = 0.0,
                  notify: Notify | None = None, interrupt: Callable[[], None] | None = None) -> None:
@@ -816,16 +941,16 @@ class Console:
         with state.LOCK:
             offsets = {"log_bytes": history.complete_size(self.root.log_file(self.task.id)),
                        "transcript_bytes": history.complete_size(self.root.transcript_file(self.task.id))}
-            return {**snapshot(self.task, self.caps, True), **offsets}
+            return {**snapshot(self.task, self.caps, True, connectors=shells(self.root)), **offsets}
 
     def operate(self, op: str, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
-        """Land one operation: checked against the live task, recorded in `task.json` on disk and in the loop's
-        copy under the state lock, then logged. The loop acts on it at the tick boundary. A think or an answer whose
+        """Land one operation: checked against the live task, recorded in `task.json` on disk and in the beat's
+        copy under the state lock, then logged. The beat acts on it at the tick boundary. A think or an answer whose
         `request_id` the session already accepted is answered with its original event (`replayed: true`) before any
         state check, and nothing is saved, logged or woken, once the log holds its event (`relog` writes it first when
-        an earlier append failed). A save that fails is a 500, never a 200, and leaves the record and the loop's copy as
+        an earlier append failed). A save that fails is a 500, never a 200, and leaves the record and the beat's copy as
         they were: `task.json`'s rename is the commit point (`state.save`). A log append that fails after the commit
-        raises `Unlogged`, the loop's copy updated and the loop woken, since the operation landed; a replay that cannot
+        raises `Unlogged`, the beat's copy updated and the beat woken, since the operation landed; a replay that cannot
         write the missing event raises it too."""
         now = _now()
         failed: OSError | None = None
@@ -845,18 +970,19 @@ class Console:
             if self.closing:
                 return 409, {"ok": False, "error": "the run is ending"}
             try:
-                check(self.task, op, body, True)
+                have = session_files(self.root, self.task.id, op, body)
+                check(self.task, op, body, True, have)
                 remembered = None
                 if op != "stop":
                     try:
                         disk = state.load(self.root, self.task.id)
-                        apply(disk, self.caps, op, body, True, now)
+                        apply(disk, self.caps, op, body, True, now, have=have)
                         state.save(self.root, disk)
                     except OSError as exc:
                         return 500, {"ok": False, "error": f"the record could not be saved: {exc}"}
                     if op == "close":  # the closed record, as saved, enters the brain's long-term memory
                         remembered = memory.logged(self.root, disk, "close")
-                event = apply(self.task, self.caps, op, body, True, now)
+                event = apply(self.task, self.caps, op, body, True, now, have=have)
             except Refused as refused:
                 return refused.status, {"ok": False, "error": str(refused)}
             try:
@@ -955,10 +1081,10 @@ class Console:
                 self.clients -= 1
                 self.cond.notify_all()
 
-    # --- the loop's side ---
+    # --- the beat's side ---
 
     def mark(self) -> int:
-        """The operation count before the loop reads state; a wait returns once it moves."""
+        """The operation count before the beat reads state; a wait returns once it moves."""
         with self.cond:
             return self.ops
 
@@ -967,23 +1093,35 @@ class Console:
         with self.cond:
             self._episode = None
 
-    def wait(self, hold: tuple[str, ...], seen: int, line: str, unattended: bool) -> bool:
+    def wait(self, hold: tuple[str, ...], seen: int, line: str, unattended: bool,
+             poll: Callable[[], bool] | None = None) -> bool:
         """Hold at the tick boundary until an operation lands (True). An `unattended` hold with no stream client
         fires one notification per episode and, once no client has been attached for the timeout, returns False:
         the caller parks. With a client attached it waits indefinitely; an idle brain spends nothing. A `stop` that
         lands during the wait raises KeyboardInterrupt here, in the main thread, so the Ctrl-C path runs even when the
-        process inherited SIGINT ignored (a background launch) and the stop's own SIGINT was dropped."""
+        process inherited SIGINT ignored (a background launch) and the stop's own SIGINT was dropped. `poll`, while an
+        order is in flight, looks at the service of the order's connector (it limits itself to one look every so
+        often); True from it ends the wait too, so the beat lands the service's events."""
         with self.cond:
             if hold != self._episode:
                 self._episode, self._notified = hold, False
                 self._deadline = time.monotonic() + self.unattended
                 self.echo(line)
+            nap = min(0.2, float(getattr(poll, "every", 0.2))) if poll is not None else 0.2
             while self.ops == seen and not self.closing:
                 if self.stopping:
                     raise KeyboardInterrupt
+                if poll is not None:
+                    self.cond.release()  # a look at the service never holds back an operation or a stream client
+                    try:
+                        woke = poll()
+                    finally:
+                        self.cond.acquire()
+                    if woke:
+                        return True
                 if self.clients or not unattended:
                     self._deadline = time.monotonic() + self.unattended
-                    self.cond.wait(0.2)
+                    self.cond.wait(nap)
                     continue
                 if not self._notified:
                     self._notified = True
@@ -993,7 +1131,7 @@ class Console:
                 if left <= 0:
                     self._episode = None
                     return False
-                self.cond.wait(min(left, 0.2))
+                self.cond.wait(min(left, nap))
             return True
 
 

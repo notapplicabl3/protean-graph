@@ -16,7 +16,7 @@ from pathlib import Path
 
 import pytest
 
-from protean import loop
+from protean import beat
 from protean.dry import ScriptedRunner, make_workspace
 from protean.graph import director, grade
 from protean.graph.budget import Caps
@@ -112,7 +112,7 @@ def test_a_plan_with_a_path_outside_the_tree_goes_back_to_the_director_before_an
     good = {"id": "u-1", "intent": "write a.txt", "predicates": [{"kind": "file_exists", "args": {"path": "a.txt"}}]}
     runner = ScriptedRunner([_reply({"task": [bad]}), _reply({"task": [good]}), _reply({"rest": True})], [
         {"write": {"a.txt": "A\n"}, "commit": True, "exit_code": 0, "result": "wrote a.txt", "total_cost_usd": 0.5}])
-    task = loop.run("g", repo, root, Caps(), runner, unattended=0.0, notify=None)
+    task = beat.run("g", repo, root, Caps(), runner, unattended=0.0, notify=None)
     seats = ["worker" if "Write" in argv else "director" for argv, _, _, _ in runner.calls]
     assert seats == ["director", "director", "worker", "director"]  # no worker call until the corrected plan
     retry = runner.calls[1][1]

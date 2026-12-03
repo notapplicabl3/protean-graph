@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from protean import dry, loop, state
+from protean import beat, dry, state
 from protean.dry import ScriptedRunner, make_workspace
 from protean.graph import budget, console
 from protean.graph.budget import Caps
@@ -54,7 +54,7 @@ def test_two_walks_of_one_tick_one_cut_before_its_save_carry_distinct_walks_and_
         raise KeyboardInterrupt
 
     with pytest.raises(KeyboardInterrupt):
-        loop.run_tick(task, Caps(), root, cut)
+        beat.run_tick(task, Caps(), root, cut)
     after_cut = load(root, task.id)
     (first,) = after_cut.calls
     assert (after_cut.tick, first.tick, first.outcome) == (0, 0, "interrupted")  # the cut walk counted no tick
@@ -63,8 +63,8 @@ def test_two_walks_of_one_tick_one_cut_before_its_save_carry_distinct_walks_and_
     assert fired_walk == call_walk == doing["walk"] == launch["walk"] == first.walk and launch["event"] == "launch"
     assert _events(root, task.id, "fired") == []  # a cut walk logs no `fired`
     (asked,) = open_questions(current(root))
-    loop.offline_op(root, Caps(), "answer", {"id": asked.id, "text": "yes"})
-    task = loop.resume(root, Caps(), ScriptedRunner([_reply({"rest": True})], [PASS]))
+    beat.offline_op(root, Caps(), "answer", {"id": asked.id, "text": "yes"})
+    task = beat.resume(root, Caps(), ScriptedRunner([_reply({"rest": True})], [PASS]))
     assert [(c.id, c.seat, c.tick) for c in task.calls] == [("c1", "worker", 0), ("c2", "worker", 0),
                                                            ("c3", "director", 1)]
     walks = [c.walk for c in task.calls]

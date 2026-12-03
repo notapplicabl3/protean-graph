@@ -3,7 +3,7 @@ things a client of it reads from the brain's own record: `doing` in the snapshot
 
 127.0.0.1 only, a private `state/lobby.json`, every request without the token refused with nothing spawned or written;
 `/sessions` lists every record that loads, newest first, live exactly where a brain's console file names a pid that is
-alive AND the session's lock is held (`loop.live_holder`; a lock the probe cannot open is skipped from the list, and
+alive AND the session's lock is held (`beat.live_holder`; a lock the probe cannot open is skipped from the list, and
 answers 500 on `/session` for that session and on `/start` / `/resume` while any session's lock is unprobeable); `/session` and `/file` read one session as the console would; `/start` and `/resume` validate, refuse while any
 brain is live, and spawn exactly one detached `protean think` or `protean resume` with the argv the contract fixes (the
 spawn injected, so no real brain runs, except one real child that exits at once)."""
@@ -29,17 +29,17 @@ from typing import Any
 
 import pytest
 
-from protean import dry, loop, state
+from protean import beat, dry, state
 from protean.dry import GIT_ID, make_workspace
-from protean.graph import budget, console, graph, lobby
+from protean.graph import budget, console, graph, lobby, memory
 from protean.graph.budget import Caps
 from protean.runner import RunResult
-from protean.state import EXPLORE, Call, Held, Idea, Move, Root, Task, save, set_current
+from protean.state import EXPLORE, Call, Delivered, Held, Idea, Move, Predicate, Root, Task, Unit, save, set_current
 
 OWN = object()  # the lobby's own token
 SUMMARY = {"task", "thought", "project", "workspace", "created", "tick", "cost_usd", "terminal", "stop_reason", "paused",
            "mode", "awaiting_thought", "open_questions", "held", "held_approved", "moves", "last_move", "last_ideas",
-           "doing", "standing", "live", "pid"}
+           "doing", "standing", "title", "pinned", "archived", "live", "pid"}  # the meta keys: 2026-11-18
 BYTES = b"# x\x00not text: \xff\xfe\x80\n"
 
 
@@ -77,7 +77,7 @@ def _release_locks() -> Iterator[None]:
 
 def _console_up(root: Root, task_id: str, pid: int | None = None, locked: bool | None = None) -> None:
     """A brain's console file for `task_id`, naming `pid` (this process: alive). A live brain also holds the session's
-    lock (`loop._task_lock`), so by default this process takes it when the pid is its own; `locked=False` leaves a
+    lock (`beat._task_lock`), so by default this process takes it when the pid is its own; `locked=False` leaves a
     console file naming a live pid with no brain behind it (pid reuse after a kill)."""
     console._write_private(root.console_file(task_id), {"host": "127.0.0.1", "port": 1, "token": "brain-token",
                                                         "pid": os.getpid() if pid is None else pid, "task": task_id})
@@ -197,7 +197,7 @@ def test_sessions_lists_every_record_that_loads_newest_first_and_live_only_where
         "created": "2026-10-20T10:00:00+00:00", "tick": 4, "cost_usd": 1.25, "terminal": "stopped",
         "stop_reason": "closed", "paused": False, "mode": "auto", "awaiting_thought": False, "open_questions": 0,
         "held": None, "held_approved": None, "moves": 1, "last_move": "rest", "last_ideas": 0, "doing": None,
-        "standing": "It is settled.", "live": False, "pid": None}
+        "standing": "It is settled.", "title": None, "pinned": False, "archived": False, "live": False, "pid": None}
     assert {k: by[parked.id][k] for k in ("terminal", "project", "mode", "open_questions", "held", "held_approved",
                                            "live", "pid", "last_move", "last_ideas")} == {
         "terminal": "interrupted", "project": "demo", "mode": "hold", "open_questions": 1, "held": "explore m2",
@@ -278,7 +278,7 @@ def test_a_skip_told_while_a_forget_runs_neither_breaks_the_forget_nor_is_lost(r
     def forget() -> None:
         try:
             desk._forget("task-a")
-        except BaseException as exc:  # the race's RuntimeError, captured for the assertion
+        except BaseException as exc:  # noqa: BLE001 - the race's RuntimeError, captured for the assertion
             failed.append(exc)
     forgetter = threading.Thread(target=forget)
     forgetter.start()
@@ -341,10 +341,12 @@ def test_an_ended_sessions_record_read_offline_carries_the_registry_as_data(root
     assert (status, snap["live"]) == (200, False)
     view = snap["graph"]
     assert [n["id"] for n in view["nodes"]] == [n.key for n in graph.NODES]
-    assert view["nodes"][1] == {"id": "block", "name": "block", "fired_by": "runtime", "always": True, "after": ["repair"],
-                                "before": [], "brings": [], "within": [], "queued": False}
+    assert view["nodes"][1] == {"id": "worker", "name": "worker", "fired_by": "thinker", "always": False, "after": [],
+                                "before": [], "brings": ["grader", "gate"], "within": [], "queued": True,
+                                "seats": ["worker"]}
     assert view["fires"] == {kind: list(nodes) for kind, nodes in graph.FIRES.items()}
     assert view["shapes"] == {name: graph.walk(name) for name in graph.SHAPES}
+    assert view["beat"] == [{"name": phase.name, "steps": list(phase.steps)} for phase in graph.BEAT]
     assert json.loads(json.dumps(view)) == view == console.snapshot(closed, Caps(), True)["graph"]
 
 
@@ -381,6 +383,413 @@ def test_file_serves_a_committed_document_byte_identical_and_nothing_off_the_lis
     assert _json(desk, "GET", f"/file?task={task.id}&branch={branch}&path=notes/x.md") == (
         413, {"ok": False, "error": "notes/x.md is over the 2-byte bound"})
     assert _call(desk, "GET", f"/file?task={task.id}&branch={branch}&path=notes/y.md")[::2] == (200, b"y\n")
+
+
+# --- a project's memory (bundle 3, 2026-11-08): the hand-over a client shows before the first tick ---
+
+
+def test_memory_serves_a_project_s_lines_as_recall_hands_them_newest_last_with_the_new_keys(root: Root, served):
+    sessions = [Task(id=f"task-20261108T10{n:02d}00", thought=f"t{n}", project="demo", tick=n, cost_usd=0.5 * n)
+                for n in range(6)]
+    for task in sessions:
+        memory.remember(root, task, "rest")
+    sessions[5].delivered = Delivered(text="Delivered: a.txt")
+    memory.remember(root, sessions[5], "park", "question")
+    memory.remember(root, Task(id="task-20261108T110000", thought="other", project="other"), "close")
+    status, body = _json(served(), "GET", "/memory?project=demo")
+    assert status == 200 and set(body) == {"project", "sessions"} and body["project"] == "demo"
+    assert [line["thought"] for line in body["sessions"]] == ["t1", "t2", "t3", "t4", "t5"]  # the newest five, last
+    assert body["sessions"] == memory.recall(root, "demo", "")
+    assert {k: body["sessions"][-1][k] for k in ("session", "event", "delivered", "tick", "cost_usd", "hold")} == {
+        "session": sessions[5].id, "event": "park", "delivered": "Delivered: a.txt", "tick": 5, "cost_usd": 2.5,
+        "hold": "question"}
+    assert {k: body["sessions"][0][k] for k in ("event", "delivered", "tick", "cost_usd", "hold")} == {
+        "event": "rest", "delivered": None, "tick": 1, "cost_usd": 0.5, "hold": None}
+
+
+def test_memory_refuses_a_bad_project_and_answers_an_empty_list_where_nothing_is_remembered(root: Root, served):
+    desk = served()
+    root.memory_file("_root").parent.mkdir(parents=True)
+    root.memory_file("_root").write_text(json.dumps({"session": "s", "thought": "never handed"}) + "\n")
+    for path in ("/memory", "/memory?project=", "/memory?project=demo&project=other", "/memory?project=../x",
+                 "/memory?project=..", "/memory?project=.", "/memory?project=a%2Fb", "/memory?task=demo"):
+        status, body = _json(desk, "GET", path)
+        assert (status, body["ok"]) == (400, False), path
+    for project in ("absent", "_root"):  # no file; the scratch project, which shares nothing even with a file
+        assert _json(desk, "GET", f"/memory?project={project}") == (200, {"project": project, "sessions": []})
+    assert _json(desk, "POST", "/memory?project=demo", {})[0] == 405
+    for token in (None, "not-the-token", desk.token[:-1]):
+        assert _json(desk, "GET", "/memory?project=absent", token=token) == (
+            401, {"ok": False, "error": "unauthorized"}), token
+
+
+def test_sessions_lists_memory_among_the_lobby_s_capabilities(root: Root, served):
+    # The pinned list moved from ["history", "memory"] when the lobby added `/projects`, again when it added
+    # `POST /land` (2026-11-09), again when it added `/chat` (2026-11-11), again when it added `/files`
+    # (2026-11-18), again when it added `POST /session/meta` (2026-11-18), again when `POST /chat` took
+    # `stream` (2026-11-18), again when the chat took threads (2026-11-19), and again when the chat took threads of
+    # no session (2026-11-19): the operator approved each move.
+    status, body = _json(served(), "GET", "/sessions")
+    assert status == 200 and body["capabilities"] == ["history", "memory", "projects", "land", "chat", "files",
+                                                      "meta", "chat_stream", "chat_threads", "chat_home", "chat_about",
+                                                      "aemorphs", "aemorph_keeper", "aemorph_from", "aemorph_steer",
+                                                      "aemorph_documents"]
+    assert "memory" in lobby.CAPABILITIES
+
+
+# --- the project registry: `GET /projects` lists the operator profile's projects, each with its session count ---
+
+
+def test_projects_lists_the_registry_by_name_with_how_many_sessions_name_each(root: Root, served, tmp_path: Path):
+    root.path.mkdir(parents=True)
+    repos = {name: str(tmp_path / name) for name in ("zeta", "demo", "idle")}
+    (root.path / "operator.json").write_text(json.dumps({"projects": repos}))
+    for n, project in enumerate(("demo", "zeta", "demo", "unregistered", "_root")):
+        _saved(root, f"task-20261109T0{n}0000", f"2026-11-09T0{n}:00:00+00:00", project=project)
+    root.state_dir("task-20261109T090000").mkdir(parents=True)
+    root.task_file("task-20261109T090000").write_text("{")  # a record that does not load counts for none
+    status, body = _json(served(), "GET", "/projects")
+    assert (status, body) == (200, {"projects": [{"name": "demo", "repo": repos["demo"], "sessions": 2},
+                                                 {"name": "idle", "repo": repos["idle"], "sessions": 0},
+                                                 {"name": "zeta", "repo": repos["zeta"], "sessions": 1}]})
+    assert "/projects" in lobby.GETS and "projects" in lobby.CAPABILITIES
+
+
+def test_projects_is_empty_without_a_registry_and_500_on_a_profile_that_does_not_load(root: Root, served):
+    desk = served()
+    assert _json(desk, "GET", "/projects") == (200, {"projects": []})
+    (root.path / "operator.json").write_text(json.dumps({"projects": ["not", "an", "object"]}))
+    status, body = _json(desk, "GET", "/projects")
+    assert (status, body["ok"]) == (500, False) and body["error"].startswith("operator profile: ")
+    assert "projects must map each project name to a repository path" in body["error"]
+    assert _json(desk, "POST", "/projects", {})[0] == 405
+    for token in (None, "not-the-token"):
+        assert _json(desk, "GET", "/projects", token=token) == (401, {"ok": False, "error": "unauthorized"})
+
+
+# --- landing (2026-11-09): `POST /land` pushes the accepted work into the project's repository as `protean/<id>` ---
+
+
+LAND_ID = "task-20261109T120000"
+WHEN = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\+00:00")
+
+
+def _unit(unit_id: str, candidate: str | None, integrated: bool = True, status: str = "passed") -> Unit:
+    """A unit the beat graded: `candidate` the commit its pass accepted, `integrated` once `task/<id>` moved to it."""
+    return Unit(unit_id, f"write for {unit_id}", [Predicate("file_exists", {"path": "notes/a.md"})], status=status,
+                attempts=1, candidate=candidate, integrated=integrated)
+
+
+def _landable(root: Root, tmp_path: Path, register: bool = True) -> tuple[Task, Path, Path]:
+    """A project repository with one commit on `main` (checked out there), a session whose workspace is the brain's
+    clone of it (`beat.clone_workspace`) with `task/<id>` one commit past the clone's base, one unit integrated there
+    and `accepted` at it, and an operator profile that registers the repository (unless `register` is false). The
+    task, the repository and the workspace."""
+    repo = make_workspace(tmp_path / "project")
+    root.path.mkdir(parents=True, exist_ok=True)
+    (root.path / "operator.json").write_text(json.dumps({"projects": {"demo": str(repo)} if register else {}}))
+    workspace = beat.clone_workspace(root, LAND_ID, repo, [])
+    tip = _documents(workspace, LAND_ID, {"notes/a.md": b"# a\n"})
+    task = Task(id=LAND_ID, thought="land it", workspace=str(workspace.resolve()), project="demo",
+                created="2026-11-09T12:00:00+00:00", accepted=tip, units=[_unit("u-1", tip)])
+    save(root, task)
+    return task, repo, workspace
+
+
+def _accept_more(root: Root, task: Task, workspace: Path) -> Task:
+    """The beat integrates one more unit, as `beat._integrate` writes it on the record a resume loaded (a landing
+    included): `task/<id>` moves one commit forward (its tree kept, its old tip the parent) and the record accepts the
+    new tip."""
+    task = state.load(root, task.id)
+    old = task.accepted
+    tip = _git(workspace, "commit-tree", f"{old}^{{tree}}", "-p", old, "-m", "more accepted work")
+    _git(workspace, "update-ref", f"refs/heads/task/{task.id}", tip, old)
+    task.units.append(_unit(f"u-{len(task.units) + 1}", tip))
+    task.accepted = tip
+    save(root, task)
+    return task
+
+
+def _branch(repo: Path, task_id: str) -> str | None:
+    """`protean/<task_id>` in the repository, or None when it does not exist."""
+    proc = subprocess.run(["git", "rev-parse", "--verify", "--quiet", f"refs/heads/protean/{task_id}"], cwd=repo,
+                          capture_output=True, text=True)
+    return proc.stdout.strip() or None
+
+
+def _lands(root: Root, task_id: str) -> list[dict]:
+    return [event for event in state.read_log(root, task_id) if event["event"] == "land"]
+
+
+def test_land_pushes_the_accepted_work_as_protean_branch_records_it_and_never_touches_main(root: Root, served,
+                                                                                         tmp_path: Path):
+    task, repo, workspace = _landable(root, tmp_path)
+    main, head = _git(repo, "rev-parse", "main"), _git(repo, "symbolic-ref", "HEAD")
+    desk = served()
+    status, body = _json(desk, "POST", "/land", {"task": task.id})
+    assert status == 200 and set(body) == {"landed"}
+    landed = body["landed"]
+    assert {k: landed[k] for k in ("branch", "tip", "repo")} == {
+        "branch": f"protean/{task.id}", "tip": task.accepted, "repo": str(repo.resolve())}
+    assert WHEN.fullmatch(landed["when"])
+    assert _branch(repo, task.id) == task.accepted  # the branch in the repository, at the tip
+    # `main` and the checked-out branch never move; the working tree stays clean; nothing merged.
+    assert (_git(repo, "rev-parse", "main"), _git(repo, "symbolic-ref", "HEAD")) == (main, head)
+    assert _git(repo, "status", "--porcelain") == "" and not (repo / "notes").exists()
+    assert _git(workspace, "rev-parse", f"refs/heads/task/{task.id}") == task.accepted  # the task branch stays
+    assert state.load(root, task.id).landed == landed  # the record
+    assert _json(desk, "GET", f"/session?task={task.id}")[1]["landed"] == landed  # the snapshot
+    assert [{k: v for k, v in event.items() if k != "ts"} for event in _lands(root, task.id)] == [
+        {"event": "land", "actor": "lobby", **landed}]
+    assert "/land" in lobby.POSTS and "land" in lobby.CAPABILITIES
+
+
+def test_land_again_after_the_task_branch_moved_pushes_the_new_tip_and_overwrites_the_record(root: Root, served,
+                                                                                            tmp_path: Path):
+    task, repo, workspace = _landable(root, tmp_path)
+    desk = served()
+    first = _json(desk, "POST", "/land", {"task": task.id})[1]["landed"]
+    assert _json(desk, "POST", "/land", {"task": task.id}) == (
+        409, {"ok": False, "error": f"session {task.id} is already landed at {task.accepted}"})
+    tip = _accept_more(root, task, workspace).accepted
+    status, body = _json(desk, "POST", "/land", {"task": task.id})
+    assert status == 200 and body["landed"]["tip"] == tip != first["tip"]
+    assert _branch(repo, task.id) == tip and state.load(root, task.id).landed == body["landed"]
+    assert [event["tip"] for event in _lands(root, task.id)] == [first["tip"], tip]
+
+
+def test_land_refuses_a_diverged_branch_with_git_s_own_words_and_lands_nothing(root: Root, served, tmp_path: Path):
+    task, repo, workspace = _landable(root, tmp_path)
+    desk = served()
+    landed = _json(desk, "POST", "/land", {"task": task.id})[1]["landed"]
+    # In the repository, a commit on top of what landed: the branch no longer leads to the session's next tip.
+    theirs = _git(repo, "commit-tree", f"{landed['tip']}^{{tree}}", "-p", landed["tip"], "-m", "a commit by hand")
+    _git(repo, "update-ref", f"refs/heads/protean/{task.id}", theirs)
+    _accept_more(root, task, workspace)
+    status, body = _json(desk, "POST", "/land", {"task": task.id})
+    assert status == 409 and body["error"].startswith("git refused the push: ") and "\n" not in body["error"]
+    assert 0 < len(body["error"]) - len("git refused the push: ") <= lobby.REFUSAL_LIMIT
+    assert _branch(repo, task.id) == theirs  # never forced
+    assert state.load(root, task.id).landed == landed and len(_lands(root, task.id)) == 1
+
+
+def test_land_refuses_each_session_it_cannot_land_and_lands_nothing(root: Root, served, tmp_path: Path):
+    task, repo, workspace = _landable(root, tmp_path)
+    desk = served()
+
+    def refused(body: dict, status: int, error: str) -> None:
+        assert _json(desk, "POST", "/land", body) == (status, {"ok": False, "error": error}), body
+        assert _branch(repo, task.id) is None and state.load(root, task.id).landed is None
+        assert _lands(root, task.id) == []
+
+    for body in ({}, {"task": ""}, {"task": 5}, {"task": None}):
+        refused(body, 400, "land needs task")
+    for name in ("task-20991231T000000", "..", "../x"):
+        refused({"task": name}, 404, f"no session {name}")
+    is_live = f"session {task.id} is live: stop or close it first"
+    lock = (root.state_dir(task.id) / "lock").open("a+", encoding="utf-8")
+    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)  # a brain that holds the lock before its console is up
+    refused({"task": task.id}, 409, is_live)
+    lock.close()
+    _console_up(root, task.id)  # a live brain: its console file and its lock
+    refused({"task": task.id}, 409, is_live)
+    while HELD:
+        HELD.pop().close()
+    root.console_file(task.id).unlink()
+    save(root, Task(**{**vars(task), "accepted": None, "units": []}))
+    refused({"task": task.id}, 409, f"session {task.id} has no accepted work")
+    save(root, task)
+    not_a_clone = f"workspace of {task.id} is not a clone of a registered project"
+    (root.path / "operator.json").write_text(json.dumps({"projects": {"other": str(tmp_path / "other")}}))
+    refused({"task": task.id}, 409, not_a_clone)  # the origin is no registered project
+    (root.path / "operator.json").write_text(json.dumps({"projects": {"demo": str(repo)}}))
+    _git(workspace, "remote", "remove", "origin")
+    refused({"task": task.id}, 409, not_a_clone)  # no origin
+    _git(workspace, "remote", "add", "origin", str(repo))
+    save(root, Task(**{**vars(task), "workspace": str(tmp_path / "gone")}))
+    refused({"task": task.id}, 409, not_a_clone)  # no workspace
+    save(root, task)
+    _git(workspace, "update-ref", "-d", f"refs/heads/task/{task.id}")  # accepted, but the workspace lost the branch
+    refused({"task": task.id}, 409, f"session {task.id}: task/{task.id} moved outside the beat")
+    _git(workspace, "update-ref", f"refs/heads/task/{task.id}", task.accepted)
+    assert _json(desk, "POST", "/land", {"task": task.id})[0] == 200  # the same session, once nothing refuses it
+
+
+def test_land_answers_500_when_the_branch_does_not_read_back_at_the_tip(root: Root, served, tmp_path: Path,
+                                                                        monkeypatch: pytest.MonkeyPatch):
+    task, repo, _ = _landable(root, tmp_path)
+    real = lobby.worker.git
+
+    def elsewhere(args: list[str], cwd: Path) -> str:  # the repository answers another sha for the landed branch
+        return "0" * 40 + "\n" if args[0] == "rev-parse" and Path(cwd).resolve() == repo.resolve() else real(args, cwd)
+    monkeypatch.setattr(lobby.worker, "git", elsewhere)
+    status, body = _json(served(), "POST", "/land", {"task": task.id})
+    assert status == 500 and body["error"] == (f"landing not verified: protean/{task.id} in {repo.resolve()} is at "
+                                               f"{'0' * 40}, not at {task.accepted}")
+    assert state.load(root, task.id).landed is None and _lands(root, task.id) == []
+
+
+def test_land_takes_post_and_the_token_like_every_route(root: Root, served, tmp_path: Path):
+    task, repo, _ = _landable(root, tmp_path)
+    desk = served()
+    assert _json(desk, "GET", f"/land?task={task.id}") == (405, {"ok": False, "error": "/land takes POST"})
+    for token in (None, "not-the-token", desk.token[:-1]):
+        assert _json(desk, "POST", "/land", {"task": task.id}, token=token) == (
+            401, {"ok": False, "error": "unauthorized"}), token
+    assert _branch(repo, task.id) is None and state.load(root, task.id).landed is None
+
+
+def test_land_refuses_a_session_whose_units_never_integrated_and_its_snapshot_shows_no_accepted_work(
+        root: Root, served, tmp_path: Path):
+    """The beat writes `accepted` at the first unit's dispatch (the base commit `task/<id>` starts at): a session whose
+    only unit failed has no accepted work. Its snapshot carries `accepted` null and `/land` refuses it."""
+    task, repo, workspace = _landable(root, tmp_path)
+    base = _git(workspace, "rev-parse", "HEAD")
+    _git(workspace, "update-ref", f"refs/heads/task/{task.id}", base)
+    failed = Task(**{**vars(task), "accepted": base, "units": [_unit("u-1", None, integrated=False, status="failed")]})
+    save(root, failed)
+    desk = served()
+    assert console.snapshot(failed, Caps(), False)["accepted"] is None
+    assert _json(desk, "GET", f"/session?task={task.id}")[1]["accepted"] is None
+    assert _json(desk, "POST", "/land", {"task": task.id}) == (
+        409, {"ok": False, "error": f"session {task.id} has no accepted work"})
+    assert _branch(repo, task.id) is None and _lands(root, task.id) == []
+    assert console.snapshot(task, Caps(), False)["accepted"] == task.accepted  # one unit integrated: the tip shows
+
+
+def test_land_pushes_the_sha_the_record_accepted_and_refuses_a_task_branch_moved_outside_the_loop(
+        root: Root, served, tmp_path: Path):
+    """`task/<id>` must point at the record's `accepted`: a commit put there by hand, a deleted branch, or a pass cut
+    between its two writes (the ref at a passed unit's saved candidate, `integrated` not yet written) is refused; once
+    the second write lands (a resume repairs a cut pass) the session lands that sha."""
+    task, repo, workspace = _landable(root, tmp_path)
+    desk = served()
+    ref, moved = f"refs/heads/task/{task.id}", f"session {task.id}: task/{task.id} moved outside the beat"
+
+    def refused() -> None:
+        assert _json(desk, "POST", "/land", {"task": task.id}) == (409, {"ok": False, "error": moved})
+        assert _branch(repo, task.id) is None and state.load(root, task.id).landed is None
+
+    by_hand = _git(workspace, "commit-tree", f"{task.accepted}^{{tree}}", "-p", task.accepted, "-m", "by hand")
+    _git(workspace, "update-ref", ref, by_hand)
+    refused()
+    _git(workspace, "update-ref", "-d", ref)
+    refused()
+    _git(workspace, "update-ref", ref, by_hand)  # a cut pass: the ref moved to the saved candidate, not yet recorded
+    task.units.append(_unit("u-2", by_hand, integrated=False))
+    save(root, task)
+    refused()
+    task.units[-1].integrated, task.accepted = True, by_hand  # the second write of the pass
+    save(root, task)
+    status, body = _json(desk, "POST", "/land", {"task": task.id})
+    assert status == 200 and body["landed"]["tip"] == by_hand == _branch(repo, task.id)
+
+
+@pytest.mark.parametrize("how", ["switch", "update_instead", "worktree"])
+def test_land_refuses_a_branch_checked_out_in_the_repository(root: Root, served, tmp_path: Path, how: str):
+    """`protean/<id>` checked out in the operator's repository (its HEAD, or a linked worktree): a push would be
+    refused in git's words or, under `receive.denyCurrentBranch=updateInstead`, would rewrite that working tree. The
+    lobby refuses before it pushes."""
+    task, repo, workspace = _landable(root, tmp_path)
+    desk = served()
+    landed = _json(desk, "POST", "/land", {"task": task.id})[1]["landed"]
+    if how == "worktree":
+        _git(repo, "worktree", "add", "--quiet", str(tmp_path / "linked"), f"protean/{task.id}")
+    else:
+        _git(repo, "switch", "--quiet", f"protean/{task.id}")
+    if how == "update_instead":
+        _git(repo, "config", "receive.denyCurrentBranch", "updateInstead")
+    _accept_more(root, task, workspace)
+    assert _json(desk, "POST", "/land", {"task": task.id}) == (
+        409, {"ok": False, "error": f"git refused the push: protean/{task.id} is checked out in the repository"})
+    assert _branch(repo, task.id) == landed["tip"] and _git(repo, "status", "--porcelain") == ""
+    assert state.load(root, task.id).landed == landed and len(_lands(root, task.id)) == 1
+
+
+def test_land_pushes_no_tag_even_when_git_config_follows_tags(root: Root, served, tmp_path: Path):
+    """The push runs with `push.followTags=false` and `push.recurseSubmodules=no`: a config that widens a push cannot
+    send more than `protean/<id>`."""
+    task, repo, workspace = _landable(root, tmp_path)
+    _git(workspace, "config", "push.followTags", "true")
+    _git(workspace, "tag", "-a", "-m", "an annotated tag", "v1", task.accepted)
+    assert _json(served(), "POST", "/land", {"task": task.id})[0] == 200
+    assert _git(repo, "tag", "--list") == "" and _branch(repo, task.id) == task.accepted
+
+
+def test_land_refuses_a_record_that_names_another_id(root: Root, served, tmp_path: Path):
+    """A `task.json` copied under another directory names another session: no refspec or save path is built from it
+   ."""
+    task, repo, _ = _landable(root, tmp_path)
+    other = "task-20261109T130000"
+    root.state_dir(other).mkdir(parents=True)
+    shutil.copy(root.task_file(task.id), root.task_file(other))
+    assert _json(served(), "POST", "/land", {"task": other}) == (
+        500, {"ok": False, "error": f"session {other}: its record names another id"})
+    assert _branch(repo, task.id) is None and _branch(repo, other) is None
+    assert state.load(root, task.id).landed is None and _lands(root, task.id) == [] == _lands(root, other)
+
+
+def test_a_resume_sent_during_a_land_waits_until_the_land_ends(root: Root, served, tmp_path: Path,
+                                                               monkeypatch: pytest.MonkeyPatch):
+    """A land holds the lock a start or a resume takes (`_spawning`): a resume of the session sent while its land runs
+    spawns nothing until the land ends, then wakes the session as usual."""
+    task, _, _ = _landable(root, tmp_path)
+    spawner = Spawner()
+    spawner.act = _brain_up(root, task.id, current=False)
+    desk = served(spawn=spawner)
+    real, pushing, release = lobby.worker.git, threading.Event(), threading.Event()
+
+    def slow(args: list[str], cwd: Path) -> str:
+        if "push" in args:
+            pushing.set()
+            assert release.wait(10)
+        return real(args, cwd)
+    monkeypatch.setattr(lobby.worker, "git", slow)
+    answers: dict[str, tuple[int, dict]] = {}
+    land = threading.Thread(target=lambda: answers.update(land=_json(desk, "POST", "/land", {"task": task.id})))
+    land.start()
+    try:
+        assert pushing.wait(10)
+        resume = threading.Thread(target=lambda: answers.update(resume=_json(desk, "POST", "/resume",
+                                                                             {"task": task.id})))
+        resume.start()
+        time.sleep(0.3)
+        assert spawner.calls == [] and resume.is_alive()  # the resume waits while the land holds the session
+    finally:
+        release.set()
+    land.join(10)
+    resume.join(20)
+    assert answers["land"][0] == 200 and answers["resume"][0] == 200 and len(spawner.calls) == 1
+
+
+def test_land_takes_a_file_url_origin_as_its_path(root: Root, served, tmp_path: Path):
+    """A clone whose `origin` is a `file://` URL is a clone of the path in it."""
+    task, repo, workspace = _landable(root, tmp_path)
+    _git(workspace, "remote", "set-url", "origin", repo.resolve().as_uri())
+    status, body = _json(served(), "POST", "/land", {"task": task.id})
+    assert status == 200 and body["landed"]["repo"] == str(repo.resolve()) and _branch(repo, task.id) == task.accepted
+
+
+def test_land_records_the_resolved_path_of_a_project_registered_through_a_link(root: Root, served, tmp_path: Path):
+    """`/projects` serves the profile's path as written; `landed.repo` is that path resolved."""
+    task, repo, _ = _landable(root, tmp_path)
+    link = tmp_path / "link"
+    link.symlink_to(repo)
+    (root.path / "operator.json").write_text(json.dumps({"projects": {"demo": str(link)}}))
+    desk = served()
+    assert _json(desk, "GET", "/projects")[1]["projects"][0]["repo"] == str(link)
+    status, body = _json(desk, "POST", "/land", {"task": task.id})
+    assert status == 200 and body["landed"]["repo"] == str(repo.resolve())
+
+
+def test_landed_round_trips_in_the_record_and_an_older_record_loads_it_as_none():
+    landed = {"branch": f"protean/{LAND_ID}", "tip": "a" * 40, "repo": "/r", "when": "2026-11-09T12:00:00+00:00"}
+    task = Task(id=LAND_ID, thought="t", landed=landed)
+    assert state.from_json(state.to_json(task)).landed == landed
+    older = json.loads(state.to_json(task))
+    del older["landed"]
+    assert state.from_json(json.dumps(older)).landed is None
+    assert console.snapshot(state.from_json(json.dumps(older)), Caps(), False)["landed"] is None
 
 
 # --- DoD 5: start ---
@@ -448,7 +857,7 @@ def test_a_spawn_that_refuses_its_argv_is_a_400_with_no_log_left_behind(root: Ro
 
 def test_a_console_file_naming_a_live_pid_without_the_session_lock_is_not_live(root: Root, served):
     """Audit 2026-10-23, B2: a reused pid kept a dead session live, so every start and resume answered 409. Live is
-    the console file's pid alive AND the session's lock held (`loop.live_holder`), which the kernel drops with the
+    the console file's pid alive AND the session's lock held (`beat.live_holder`), which the kernel drops with the
     brain."""
     stale = _saved(root, "task-20261022T100000", "2026-10-22T10:00:00+00:00", terminal="interrupted")
     _console_up(root, stale.id, locked=False)  # this process's pid answers signal 0, yet no brain holds the lock
@@ -739,8 +1148,9 @@ def test_protean_lobby_serves_until_sigterm_then_closes_cleanly(root: Root):
         conn = http.client.HTTPConnection(info["host"], info["port"], timeout=10)
         conn.request("GET", "/sessions", headers={"Authorization": f"Bearer {info['token']}"})
         resp = conn.getresponse()
+        # The written list is in test_lobby.py (test_sessions_lists_memory_among_the_lobby_s_capabilities).
         assert (resp.status, json.loads(resp.read())) == (200, {"current": None, "sessions": [],
-                                                                "capabilities": ["history"]})
+                                                                "capabilities": list(lobby.CAPABILITIES)})
         conn.close()
         proc.send_signal(signal.SIGTERM)
         assert proc.wait(timeout=20) == 0
@@ -820,7 +1230,7 @@ def test_the_launch_lands_after_the_pending_save_so_a_refresh_on_it_sees_the_cal
         return RunResult(0, json.dumps({"type": "result", "is_error": False, "session_id": "s", "total_cost_usd": 0.1,
                                         "result": json.dumps(move)}), "")
 
-    loop.run_tick(task, Caps(), root, runner)
+    beat.run_tick(task, Caps(), root, runner)
     last, doing = seen[0]
     assert last["event"] == "launch" and doing is not None
     assert (doing["call"], doing["seat"]) == (last["call"], "director") == ("c1", "director")

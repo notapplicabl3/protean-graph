@@ -1,7 +1,7 @@
 """The allowance, dry. A session may spend
 `max_usd` (25.0), plus the operator's extensions, plus `accrual_usd` (10.0) for every `accrual_seconds` (1800) of active work,
 pro rata. Active work is the wall time a tick runs, added to `active_seconds` at the tick's save; time spent waiting at
-a tick boundary or parked adds nothing (the battery's loop clock stands still unless a test moves it: `conftest.clock`).
+a tick boundary or parked adds nothing (the battery's beat clock stands still unless a test moves it: `conftest.clock`).
 Spend that reaches the allowance stops the session on its `ceiling` in the save that books the call, and nothing paid
 runs until `extend` (or more active time) clears it. Every call's `--max-budget-usd` is the least of its per-call cap
 and what the allowance has left; under the $0.50 floor of that, no call starts. The sitting of 2026-10-17 is gone."""
@@ -17,7 +17,7 @@ from pathlib import Path
 
 import pytest
 
-from protean import loop, state
+from protean import beat, state
 from protean.cli import DEFAULT_BRAIN
 from protean.dry import ScriptedRunner, make_workspace
 from protean.graph import budget, console, director, worker
@@ -70,7 +70,7 @@ def _reached(task: Task, caps: Caps) -> bool:
 
 
 class Timed:
-    """A scripted runner whose calls take `seconds[seat]` of the scripted loop clock each."""
+    """A scripted runner whose calls take `seconds[seat]` of the scripted beat clock each."""
 
     def __init__(self, inner: ScriptedRunner, clock, seconds: dict[str, float]) -> None:
         self.inner, self.clock, self.seconds = inner, clock, seconds
@@ -90,7 +90,7 @@ def env(tmp_path: Path, root: Root) -> tuple[Root, Path]:
 
 @pytest.fixture
 def saves(monkeypatch: pytest.MonkeyPatch) -> list[Task]:
-    """Every record the loop saved (`state.save`), read back from disk right after the write."""
+    """Every record the beat saved (`state.save`), read back from disk right after the write."""
     written: list[Task] = []
     real = state.save
 
@@ -181,16 +181,16 @@ def test_active_seconds_grow_by_each_tick_s_time_at_its_save_and_not_while_waiti
     scripted = ScriptedRunner([_reply({"task": [UNIT]}), _reply({"rest": True}), _reply({"rest": True})],
                               [_work("a.txt", 0.5)])
     runner = Timed(scripted, clock, {"director": 60.0, "worker": 240.0})
-    task = loop.run("g", workspace, root, Caps(), runner, unattended=0.0, notify=None)
+    task = beat.run("g", workspace, root, Caps(), runner, unattended=0.0, notify=None)
     assert (task.terminal, task.tick, task.active_seconds) == ("interrupted", 3, 360.0)  # 60 + 240 + 60
     clock.now += 7000  # parked
-    loop.offline_op(root, Caps(), "think", {"text": "go on"})
-    task = loop.resume(root, Caps(), runner, unattended=0.0, notify=None)
+    beat.offline_op(root, Caps(), "think", {"text": "go on"})
+    task = beat.resume(root, Caps(), runner, unattended=0.0, notify=None)
     assert (task.terminal, task.tick, task.active_seconds) == ("interrupted", 4, 420.0)
     assert waited == [("thought", "m2"), ("thought", "m3")] and len(_events(root, task.id, "parked")) == 2
     ticked = [(s.tick, s.active_seconds) for s in saves]
     assert sorted(set(ticked)) == [(0, 0.0), (1, 60.0), (2, 300.0), (3, 360.0), (4, 420.0)]
-    for before, after in zip(saves, saves[1:]):  # time is added only in the save that counts a tick
+    for before, after in itertools.pairwise(saves):  # time is added only in the save that counts a tick
         assert (after.active_seconds != before.active_seconds) == (after.tick != before.tick)
     ceilings = console.snapshot(task, Caps(), live=False)["ceilings"]
     assert (ceilings["active_seconds"], ceilings["accrued_usd"]) == (420.0, pytest.approx(10.0 * 420 / 1800))
@@ -209,7 +209,7 @@ def test_a_tick_cut_before_its_save_forfeits_its_time(env: tuple[Root, Path], cl
         return scripted(argv, stdin, cwd, timeout)
 
     with pytest.raises(KeyboardInterrupt):
-        loop.run("g", workspace, root, Caps(), runner, unattended=0.0, notify=None)
+        beat.run("g", workspace, root, Caps(), runner, unattended=0.0, notify=None)
     task = state.current(root)
     assert (task.tick, task.active_seconds, [c.outcome for c in task.calls]) == (1, 60.0, ["ok", "interrupted"])
 
@@ -230,7 +230,7 @@ def test_spend_reaching_the_allowance_stops_the_session_on_its_ceiling_in_the_bo
     root, workspace = env
     thinker, work, calls = CROSSING[seat]
     caps, runner = Caps(max_usd=1.0), ScriptedRunner(thinker + [_reply({"rest": True})], work)
-    task = loop.run("g", workspace, root, caps, runner, unattended=0.0, notify=None)
+    task = beat.run("g", workspace, root, caps, runner, unattended=0.0, notify=None)
     assert len(runner.calls) == calls  # the crossing call was the last one made
     assert (task.terminal, task.stop_reason, task.questions) == ("stopped", "max_usd: 1.00 >= 1.0", [])
     crossed = next(record for record in saves if _reached(record, caps))  # the first save at the allowance
@@ -241,7 +241,7 @@ def test_spend_reaching_the_allowance_stops_the_session_on_its_ceiling_in_the_bo
     parked = _events(root, task.id, "parked")[-1]
     assert (parked["hold"], parked["on"]) == ("ceiling", "max_usd: 1.00 >= 1.0")
     lines: list[str] = []
-    again = loop.resume(root, caps, runner, echo=lines.append)  # resume alone: still stopped, no paid call
+    again = beat.resume(root, caps, runner, echo=lines.append)  # resume alone: still stopped, no paid call
     assert (again.terminal, len(runner.calls)) == ("stopped", calls) and "protean ctl extend" in "\n".join(lines)
 
 
@@ -252,7 +252,7 @@ def test_with_accrued_time_the_same_spend_does_not_stop_the_session(env: tuple[R
     thinker, work, calls = CROSSING[seat]
     caps, runner = Caps(max_usd=1.0), ScriptedRunner(thinker + [_reply({"rest": True})], work)
     _parked(root, workspace, active_seconds=180.0)  # 180 s of active work accrued $1.00: the allowance is $2.00
-    task = loop.resume(root, caps, runner, unattended=0.0, notify=None)
+    task = beat.resume(root, caps, runner, unattended=0.0, notify=None)
     assert (task.terminal, task.awaiting_thought, task.stop_reason) == ("interrupted", True, "")  # parked on a thought
     assert _events(root, task.id, "stopped") == [] and len(runner.calls) == 3  # the crossing call, then more
     booked = next(record for record in saves if len(record.calls) == calls and record.calls[-1].booked)
@@ -268,7 +268,7 @@ def test_a_crossing_tick_s_own_time_accrues_at_its_save_and_the_boundary_lifts_t
     root, workspace = env
     scripted = ScriptedRunner([_reply({"task": [UNIT]}, 0.4), _reply({"rest": True})], [_work("a.txt", 0.6)])
     runner = Timed(scripted, clock, {"worker": 360.0})  # $2.00 of active work in the crossing tick
-    task = loop.run("g", workspace, root, Caps(max_usd=1.0), runner, unattended=0.0, notify=None)
+    task = beat.run("g", workspace, root, Caps(max_usd=1.0), runner, unattended=0.0, notify=None)
     assert [e["reason"] for e in _events(root, task.id, "stopped")] == ["max_usd: 1.00 >= 1.0"]
     assert [e["hold"] for e in _events(root, task.id, "released")] == ["ceiling"]
     assert (task.terminal, task.awaiting_thought, _seats(scripted)) == ("interrupted", True,
@@ -281,13 +281,13 @@ def test_extend_releases_the_stop_logs_x_and_the_resulting_allowance_and_the_thi
     root, workspace = env
     caps = Caps(max_usd=1.0)
     runner = ScriptedRunner([_reply({"task": [UNIT]}, 0.4), _reply({"rest": True})], [_work("a.txt", 0.6)])
-    task = loop.run("g", workspace, root, caps, runner, unattended=0.0, notify=None)
+    task = beat.run("g", workspace, root, caps, runner, unattended=0.0, notify=None)
     assert (task.terminal, len(runner.calls)) == ("stopped", 2)
-    event = loop.offline_op(root, caps, "extend", {"usd": 2.0})
+    event = beat.offline_op(root, caps, "extend", {"usd": 2.0})
     assert (event["usd"], event["ticks"], event["max_usd"], event["allowance_usd"]) == (2.0, 0, 3.0, 3.0)
     assert "released" not in event and "sitting_usd" not in event
     assert console.describe(event).endswith("allowance $3.00")
-    task = loop.resume(root, caps, runner, unattended=0.0, notify=None)
+    task = beat.resume(root, caps, runner, unattended=0.0, notify=None)
     assert (task.terminal, task.awaiting_thought, len(runner.calls)) == ("interrupted", True, 3)
     assert [e["hold"] for e in _events(root, task.id, "released")] == ["ceiling"]
     messages = [json.loads(stdin) for argv, stdin, _, _ in runner.calls if ScriptedRunner.seat(argv) == "director"]
@@ -310,7 +310,7 @@ def test_a_task_unit_s_worker_cap_is_the_least_of_its_per_call_cap_and_the_allow
 ):
     root, workspace = env
     scripted = ScriptedRunner([_reply({"task": [UNIT]}, 0.1), _reply({"rest": True})], [_work("a.txt", 0.5)])
-    task = loop.run("g", workspace, root, caps, Timed(scripted, clock, {"director": thinker_seconds}), unattended=0.0,
+    task = beat.run("g", workspace, root, caps, Timed(scripted, clock, {"director": thinker_seconds}), unattended=0.0,
                     notify=None)
     assert _argv_of(scripted, "worker") == [worker_cap]  # "accrued": the first tick's 90 s added $0.50 before it
     assert next(c.cap_usd for c in task.calls if c.seat == "worker") == float(worker_cap)
@@ -321,7 +321,7 @@ def test_an_explore_s_cap_and_the_thinker_s_are_clipped_to_the_allowance_s_left_
 ):
     root, workspace = env
     scripted = ScriptedRunner([_reply({"explore": BRIEF}, 0.1), _reply({"rest": True})], [_work("b.txt", 0.2)])
-    loop.run("g", workspace, root, Caps(max_usd=1.0), Timed(scripted, clock, {"director": 90.0}), unattended=0.0,
+    beat.run("g", workspace, root, Caps(max_usd=1.0), Timed(scripted, clock, {"director": 90.0}), unattended=0.0,
              notify=None)
     # the first thinker call: $1.00 left; its tick accrued $0.50, so the explore has $1.40, then the thinker $1.20
     assert (_argv_of(scripted, "director"), _argv_of(scripted, "worker")) == (["1.00", "1.20"], ["1.40"])
@@ -340,7 +340,7 @@ def test_a_reader_s_cap_is_its_own_budget_s_and_its_spend_is_booked_but_not_coun
               "commit": True, "exit_code": 0, "result": "renamed", "total_cost_usd": 0.3}
     runner = ScriptedRunner([_reply({"task": [stats]}, 0.1), _reply({"task": [branch]}, 0.1), _reply({"rest": True})],
                             [_work("stats.py", 0.5), rename], [_verdict(0.05, verdict="yes", note="carried whole")])
-    task = loop.run("g", workspace, root, Caps(max_usd=1.5), runner, unattended=0.0, notify=None)
+    task = beat.run("g", workspace, root, Caps(max_usd=1.5), runner, unattended=0.0, notify=None)
     # the reader's cap is its own ($1.50 of $7.00), while the allowance clips the workers: $1.50 less the thinker's
     # 0.10 for u-1, then less u-1's 0.50 and the second thinker call's unbooked 0.10 — the reader's 0.05 never counts
     assert (_argv_of(runner, "reader"), _argv_of(runner, "worker")) == (["1.50"], ["1.40", "0.80"])
@@ -357,7 +357,7 @@ def test_under_the_call_floor_of_the_allowance_s_left_no_call_starts_and_accrued
     root, workspace = env
     _parked(root, workspace, cost_usd=0.6, active_seconds=active)  # $0.40 left, or $0.60 with 36 s accrued ($0.20)
     runner = ScriptedRunner([_reply({"rest": True}, 0.1)], [])
-    task = loop.resume(root, Caps(max_usd=1.0), runner, unattended=0.0, notify=None)
+    task = beat.resume(root, Caps(max_usd=1.0), runner, unattended=0.0, notify=None)
     assert _argv_of(runner, "director") == called
     if not called:
         assert (task.terminal, task.stop_reason) == ("stopped", "max_usd: remaining $0.40 below the $0.50 call floor")
@@ -380,7 +380,7 @@ def test_a_released_plan_s_reader_spending_the_allowance_s_worth_stops_nothing_a
     renamed = {"write": {"metrics.py": mean}, "delete": ["stats.py"], "commit": True, "exit_code": 0,
                "result": "renamed", "total_cost_usd": 0.3}
     runner = ScriptedRunner([_reply({"rest": True})], [renamed], [_verdict(1.0, verdict="yes", note="carried whole")])
-    task = loop.resume(root, caps, runner, unattended=0.0, notify=None)
+    task = beat.resume(root, caps, runner, unattended=0.0, notify=None)
     # the reader's cap is its own budget's ($1.50 of $7.00), not the allowance's $1.00; its $1.00 is booked at once
     # in the gate's save and never counted, so the worker runs under the whole allowance and the rest is asked for
     assert _seats(runner) == ["reader", "worker", "director"]
@@ -405,7 +405,7 @@ def test_a_weakening_reader_spending_the_allowance_s_worth_stops_nothing(env: tu
                "result": "wrote b.txt", "total_cost_usd": 0.5}
     runner = ScriptedRunner([_reply({"rest": True})], [touches],
                             [_verdict(0.6, verdict="no", kind="strengthened", note="check.txt gains a line")])
-    task = loop.resume(root, caps, runner, unattended=0.0, notify=None)
+    task = beat.resume(root, caps, runner, unattended=0.0, notify=None)
     assert _seats(runner) == ["worker", "reader", "director"]  # the rest is asked for: the reader's spend is not counted
     assert _cap(runner.calls[1][0]) == "1.50" and (task.units[1].status, task.units[1].integrated) == ("passed", True)
     assert _cap(runner.calls[2][0]) == "0.60"  # the thinker's cap: the allowance less the worker's 0.50 alone
@@ -428,7 +428,7 @@ def test_a_thinker_call_and_an_explore_call_are_each_in_task_json_pending_before
         seen.append((call.seat, call.outcome, call.booked, call.cap_usd == float(_cap(argv)), call.charge_usd))
         return scripted(argv, stdin, cwd, timeout)
 
-    task = loop.run("g", workspace, root, Caps(), runner, unattended=0.0, notify=None)
+    task = beat.run("g", workspace, root, Caps(), runner, unattended=0.0, notify=None)
     assert seen == [("director", "pending", False, True, None), ("worker", "pending", False, True, None),
                     ("director", "pending", False, True, None)]
     assert [(c.seat, c.unit, c.booked) for c in task.calls] == [("director", None, True), ("worker", None, True),
@@ -440,7 +440,7 @@ def test_a_thinker_call_and_an_explore_call_are_each_in_task_json_pending_before
 
 
 def test_a_2026_10_17_record_carrying_the_sitting_keys_loads_with_them_ignored(env: tuple[Root, Path]):
-    root, workspace = env
+    _root, workspace = env
     record = json.loads(state.to_json(Task("task-20261017T200000", "t", str(workspace), cost_usd=3.0)))
     del record["active_seconds"]
     record.update(sitting_start_usd=1.0, sitting_extra_usd=2.0)  # what order 4 wrote, 2026-10-17

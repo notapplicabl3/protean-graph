@@ -1,0 +1,74 @@
+{
+ "order": "ord-20261118-090000-dry2",
+ "batches": [
+  {
+   "after": "submit",
+   "events": [
+    {
+     "type": "step",
+     "state": "fix"
+    }
+   ],
+   "status": {
+    "state": "fix",
+    "step": "fix",
+    "returns": "fix",
+    "spend": {
+     "cost_usd": 1.2,
+     "agents": 3,
+     "minutes": 6.0
+    },
+    "summary": "The order is fix. 1 unit is done, 1 runs, 0 wait on a question, 0 failed."
+   }
+  },
+  {
+   "after": "ack",
+   "events": [
+    {
+     "type": "shipped",
+     "counts": {
+      "found": 1,
+      "confirmed": 1,
+      "fixed": 1
+     },
+     "files": [
+      "changes.bundle",
+      "changes.md",
+      "report.md"
+     ],
+     "branch": "factory/ord-20261118-090000-dry2"
+    }
+   ],
+   "status": {
+    "state": "shipped",
+    "step": "shipped",
+    "counts": {
+     "units": {
+      "done": 4
+     }
+    },
+    "spend": {
+     "cost_usd": 3.1,
+     "agents": 6,
+     "minutes": 14.0
+    },
+    "summary": "The order is shipped. 4 units are done, 0 run, 0 wait on a question, 0 failed."
+   }
+  }
+ ],
+ "files": {
+  "report.md": "# Report of order ord-20261118-090000-dry2\n\nOne change, accepted at the factory's gate.\n\n1. calc.py: add(a, b) and its test, tests/test_calc.py.\n",
+  "changes.md": "# Changes\n\n- calc.py: add(a, b)\n- tests/test_calc.py: the check of add(2, 3)\n"
+ },
+ "fix": {
+  "branch": "factory/ord-20261118-090000-dry2",
+  "writes": {
+   "calc.py": "def add(a, b):\n    return a + b\n",
+   "tests/test_calc.py": "from calc import add\n\nassert add(2, 3) == 5\n"
+  },
+  "message": "factory: add calc.py with add(a, b) and its test"
+ },
+ "notes": [
+  "The test is a plain script, as the check command names it."
+ ]
+}

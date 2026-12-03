@@ -11,12 +11,24 @@ from pathlib import Path
 
 import pytest
 
-from protean import loop, state
+from protean import beat, state
 from protean.dry import FIXTURES, REPO, ScriptedRunner, make_workspace, read_jsonl
 from protean.graph import console, graph
 from protean.graph.budget import Caps
 from protean.state import (
-    Decision, Direction, Idea, Move, OpenItem, Root, Task, Thought, from_json, load, render_thought, save, to_json,
+    Decision,
+    Direction,
+    Idea,
+    Move,
+    OpenItem,
+    Root,
+    Task,
+    Thought,
+    from_json,
+    load,
+    render_thought,
+    save,
+    to_json,
 )
 
 LIVE = sorted((REPO / "evidence").glob("live-*/task.json"))
@@ -34,7 +46,7 @@ def _session() -> Task:
         decided=[Decision("write it for a newcomer\nand drop the diagram", "2026-10-17T09:05:00+00:00", 2)],
         moves=[
             Move("m1", "ideas", "three ways into the paragraph", 0.12, "picked i2",
-                 ideas=[Idea("i1", "lead with the loop", "one explore", "o1"),
+                 ideas=[Idea("i1", "lead with the beat", "one explore", "o1"),
                         Idea("i2", "lead with the problem", "one explore", "o1"),
                         Idea("i3", "lead with a run", "a task", "o2")]),
             Move("m2", "explore", "draft the problem-first opening", 0.4, "landed",
@@ -60,8 +72,8 @@ def test_the_thought_record_round_trips_through_json_and_disk(root: Root):
 
 
 def test_goal_and_directions_are_the_old_names_of_thought_and_thoughts_and_are_never_written():
-    """The goal-mode names stay readable and writable on the dataclass (the loop and the console still use them until
-    the loop switches), alias the same values, and the saved record carries only the new names, as `manager_session`
+    """The goal-mode names stay readable and writable on the dataclass (the beat and the console still use them until
+    the beat switches), alias the same values, and the saved record carries only the new names, as `manager_session`
     became `director_session`."""
     task = Task(id="t", goal="make a.txt", workspace="/w", directions=[Direction("use tabs")])
     assert (task.thought, task.goal) == ("make a.txt", "make a.txt") and Direction is Thought
@@ -119,17 +131,39 @@ def test_each_live_record_of_runs_1_to_6_loads_unchanged_with_the_new_fields_at_
     assert source.read_bytes() == before
 
 
-EVIDENCE = sorted((REPO / "evidence").glob("*/task.json"))  # runs 1–6 (`live-*`) and sessions 7–9 (`think-*`)
+EVIDENCE = sorted((REPO / "evidence").glob("*/task.json"))  # runs 1–6 (`live-*`) and sessions 7–11 (`think-*`)
+PRE_SHAPE = EVIDENCE[:9]  # records from before the registry (2026-10-26): no `fired`, no `fire` on a move
+POST_SHAPE = EVIDENCE[9:]  # think-4 (2026-10-30) ran on the registry and carries `fired`
 
 
-def test_nine_evidence_records_are_found():
+def test_eleven_evidence_records_are_found():
     if not EVIDENCE:
         pytest.skip("the receipts are not in this tree (withheld from the public mirror)")
     assert [path.parent.name.rsplit("-", 3)[0] for path in EVIDENCE] == [
-        "live-1", "live-2", "live-3", "live-4", "live-5", "live-6", "think-1", "think-2", "think-3"]
+        "live-1", "live-2", "live-3", "live-4", "live-5", "live-6", "think-1", "think-2", "think-3", "think-4",
+        "think-5"]
 
 
-@pytest.mark.parametrize("source", EVIDENCE, ids=[path.parent.name for path in EVIDENCE])
+@pytest.mark.parametrize("source", POST_SHAPE, ids=[path.parent.name for path in POST_SHAPE])
+def test_a_post_shape_evidence_record_loads_unchanged_with_its_fired_set_kept(source: Path):
+    """A record written by the registry keeps its `fired` set and each move's `fire` on load, and its snapshot carries
+    the same firing. Read, never written: its bytes are the same after."""
+    before = source.read_bytes()
+    raw = json.loads(before)
+    assert "fired" in raw and all("fire" in move for move in raw["moves"])
+    task = from_json(before.decode("utf-8"))
+    assert task.fired is not None and asdict(task.fired)["fire"] == raw["fired"]["fire"]
+    assert [m.fire for m in task.moves] == [move["fire"] for move in raw["moves"]]
+    snap = json.loads(json.dumps(console.snapshot(task, Caps(), live=False)))
+    assert snap["fired"]["fire"] == raw["fired"]["fire"] and len(snap["moves"]) == len(raw["moves"])
+    # Beat SPEC row 5: the old registry's names in `walked` are kept as written, and the new fields read at defaults.
+    assert snap["fired"]["walked"] == raw["fired"]["walked"] and "director" in raw["fired"]["walked"]
+    assert snap["fired"]["triggers"] == [] and task.seen is None
+    assert all(unit["question"] is None for unit in snap["units"])
+    assert source.read_bytes() == before
+
+
+@pytest.mark.parametrize("source", PRE_SHAPE, ids=[path.parent.name for path in PRE_SHAPE])
 def test_each_evidence_record_loads_unchanged_with_the_shape_s_fields_at_their_defaults(source: Path):
     """Shape SPEC row 5: a record from before the registry has no `fired` and no move carries `fire`; it loads with
     `fired` None and each move's firing derived from its kind, and its snapshot renders with `fired` null. Read, never
@@ -179,7 +213,7 @@ def test_a_move_s_text_never_breaks_its_one_line():
 
 def test_thought_md_equals_the_render_of_the_saved_record_after_every_save(tmp_path: Path, root: Root,
                                                                          monkeypatch: pytest.MonkeyPatch):
-    """every save of a whole dry run (the `dry` scenario, through the loop) leaves `thought.md` equal to the
+    """every save of a whole dry run (the `dry` scenario, through the beat) leaves `thought.md` equal to the
     render of the `task.json` that save wrote, checked at each write. The view is written first and the record's
     rename commits the save, so a failed view write never leaves the record saved."""
     root.path.mkdir(parents=True)
@@ -198,7 +232,7 @@ def test_thought_md_equals_the_render_of_the_saved_record_after_every_save(tmp_p
 
     monkeypatch.setattr(state, "_write_atomic", write)
     runner = ScriptedRunner(read_jsonl(FIXTURES / "dry/director.jsonl"), read_jsonl(FIXTURES / "dry/worker.jsonl"))
-    task = loop.run("dry", workspace, root, Caps(), runner)
+    task = beat.run("dry", workspace, root, Caps(), runner)
     saves = [name for name in written if name in ("task.json", "thought.md")]
     assert (task.terminal, task.awaiting_thought) == ("interrupted", True) and len(checked) > 4
     assert checked[-1] == task.tick and [m.kind for m in task.moves] == ["task", "rest"]

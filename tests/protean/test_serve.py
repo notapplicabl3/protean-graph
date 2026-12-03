@@ -70,7 +70,7 @@ class Served:
         finally:
             conn.close()
 
-    def stream(self) -> "Stream":
+    def stream(self) -> Stream:
         return Stream(self.port, self.token)
 
     def task(self) -> Task:

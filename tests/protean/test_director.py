@@ -5,12 +5,14 @@ decoded by the plan's own validation (needs, retain, a cut-off reply)."""
 from __future__ import annotations
 
 import json
+import re
+from pathlib import Path
 
 import pytest
 
-from protean.graph import director
-from protean.graph.budget import Caps
 from protean.dry import REPO, ScriptedRunner
+from protean.graph import director, reader, worker
+from protean.graph.budget import Caps
 from protean.runner import RunResult
 from protean.state import Predicate, Root, Task
 
@@ -115,7 +117,7 @@ def test_a_unit_s_summary_for_the_operator_is_kept_stripped_and_never_required(s
 
 def test_an_unchanged_standing_comes_back_at_once_unadmitted_and_unretried(seeded: Root, task: Task):
     """the call returns the reply marked `unchanged`, with no retry and no admission, so no
-    reader is paid for a move the loop will not act on."""
+    reader is paid for a move the beat will not act on."""
     task.standing = STATE["standing"]
     admitted: list[list[str]] = []
     runner = ScriptedRunner([_reply(_task_move(UNIT))], [])
@@ -312,3 +314,219 @@ def test_the_prompt_tells_the_thinker_that_memory_is_earlier_sessions_and_never_
     (paragraph,) = [line for line in prompt.splitlines() if line.startswith("Memory: ")]
     assert "earlier sessions on this same project, oldest first" in paragraph
     assert "it never overrides this session's `thoughts` or `decided`" in paragraph
+
+
+def test_the_prompt_tells_the_thinker_that_memory_carries_what_each_earlier_session_delivered_and_how_it_ended():
+    """The hand-over (bundle 3, 2026-11-08): each memory line carries `delivered` and how the session ended, and a
+    thought that continues an earlier session starts from its open items and its delivered text."""
+    (paragraph,) = [line for line in PROMPT.read_text().splitlines() if line.startswith("Memory: ")]
+    assert ("Each earlier session also carries what it delivered (`delivered`, when it has one) and how it ended "
+            "(`event`: rest, park or close); when the thought continues an earlier session, start from its open items "
+            "and its delivered text.") in paragraph
+
+
+# The doctrine and the map (the operator's rulings of 2026-10-30): the thinker's message points at its own doctrine
+# folder and at the project's map files, and it reads them on need; neither ever reaches the worker or the reader.
+
+DOCTRINE = Root(REPO / "brain" / "protean").doctrine_dir
+
+
+def test_the_prompt_tells_the_thinker_to_say_the_plan_of_a_task_move_with_more_than_one_unit():
+    """Plan first: a `task` move with more than one unit says the plan and why in its own `standing`."""
+    (paragraph,) = [line for line in PROMPT.read_text().splitlines() if line.startswith('- `{"task"')]
+    assert "If a `task` move has more than one unit, say the plan and its reason" in paragraph
+    assert "in the move's own `standing`" in paragraph
+
+
+def test_the_prompt_tells_the_thinker_to_deliver_the_smallest_version_and_widen_it_only_on_the_operator_s_word():
+    """Simplicity first: the smallest version that meets the thought, wider only when the operator asks."""
+    (paragraph,) = [line for line in PROMPT.read_text().splitlines() if line.startswith('- `{"task"')]
+    assert "Deliver the smallest version of the work that meets the thought." in paragraph
+    assert "Widen it only when the operator asks for more." in paragraph
+
+
+def test_the_prompt_tells_the_thinker_to_name_a_failure_s_cause_and_to_explore_one_with_no_known_cause():
+    """Every symptom explained: a repair names the cause; no known cause is an explore first, never a new unit with
+    the same work. The runtime's own attempts do not change."""
+    (paragraph,) = [line for line in PROMPT.read_text().splitlines()
+                    if line.startswith("A unit that fails its allowed attempts")]
+    assert "A unit that repairs a failure names the cause of that failure." in paragraph
+    assert "If a failure has no known cause, do not give a new unit with the same work. Explore the failure first." in paragraph
+    assert "The runtime still gives each unit its own attempts (`max_attempts_per_unit`)." in paragraph
+
+
+def test_the_prompt_tells_the_thinker_when_to_read_each_doctrine_file_and_never_the_whole_folder():
+    """The doctrine paragraph: what `doctrine` is, one file at a time on need, and the table of when to read each."""
+    lines = PROMPT.read_text().splitlines()
+    (paragraph,) = [line for line in lines if line.startswith("Doctrine: ")]
+    assert "`doctrine` in the message, when it is there, is the path of the brain's own folder of the operator's " \
+           "rules of work" in paragraph
+    assert "Read a doctrine file only when you need it, one file at a time, never the whole folder." in paragraph
+    (discipline,) = [line for line in lines if line.startswith("| `discipline.md` |")]
+    (project,) = [line for line in lines if line.startswith("| `project.md` |")]
+    assert "Before a `task` move with more than one unit, when a unit failed, and when the thought is not clear" in \
+        discipline
+    assert "Also before an `ask` move, because it says when to ask and when to decide." in discipline  # the shell delta of 2026-11-07
+    assert "Before the first `task` move on a workspace, and when a move changes a fact that a map file states" in \
+        project
+
+
+def test_the_discipline_file_carries_the_shell_delta_within_forty_lines():
+    """The 2026-11-07 re-map: the folder carries fixed goal / free method, stay in scope and the three-case ask rule
+    of the operator's shell, and stays within the SPEC's forty lines."""
+    text = (REPO / "brain" / "protean" / "doctrine" / "discipline.md").read_text()
+    assert len(text.splitlines()) <= 40
+    assert "## Fixed goal, free method" in text and "## Stay in scope" in text
+    assert "`ask` only when the thought cannot be met as stated" in text
+    assert "A decision at a real fork names the rejected option in `standing`" in text
+
+
+def test_the_doctrine_table_tells_the_thinker_to_read_the_records_file_before_a_move_that_changes_a_stated_fact():
+    """The records rule (bundle 3, 2026-11-08): the table's row for `records.md`, as the brief fixed it."""
+    (records,) = [line for line in PROMPT.read_text().splitlines() if line.startswith("| `records.md` |")]
+    assert records == ("| `records.md` | Before a `task` move that changes the structure of the project, a command, "
+                       "or a fact that a record of the project states: a map file, or a state document that a map "
+                       "file names. |")
+
+
+def test_the_records_file_keeps_a_record_s_update_in_the_same_unit_within_forty_lines():
+    """`records.md`: what a record is, the same-unit rule, and what is not a record, within the forty lines."""
+    text = (REPO / "brain" / "protean" / "doctrine" / "records.md").read_text()
+    assert len(text.splitlines()) <= 40 and text.startswith("# records\n")
+    assert "## What a record is" in text and "## The rule" in text and "## What is not a record" in text
+    assert "update the record in that unit" in text and "Never give the update of a record to a later unit." in text
+    assert "In `standing`, say which record each unit updates." in text
+    assert "The brain never reaches them" in text
+
+
+def test_the_doctrine_table_tells_the_thinker_to_read_the_fallbacks_file_before_a_move_that_writes_code():
+    """The fallback rule: the table's row for `fallbacks.md`."""
+    (fallbacks,) = [line for line in PROMPT.read_text().splitlines() if line.startswith("| `fallbacks.md` |")]
+    assert fallbacks == ("| `fallbacks.md` | Before a `task` move with a unit that writes or changes code, and when "
+                         "the work of a unit has a second path that nobody asked for. |")
+
+
+def test_the_fallbacks_file_keeps_a_second_path_out_of_a_unit_within_forty_lines():
+    """`fallbacks.md`: what a fallback is, the rule, the one case where a second path is correct, and the predicate
+    that tells the method from a fallback, within the forty lines."""
+    text = (REPO / "brain" / "protean" / "doctrine" / "fallbacks.md").read_text()
+    assert len(text.splitlines()) <= 40 and text.startswith("# fallbacks\n")
+    assert all(head in text for head in ("## What a fallback is", "## The rule", "## When a second path is correct",
+                                         "## Predicates"))
+    assert "each unit builds that method, with no second path behind it" in text
+    assert "A missing value stays missing: null or an error, never a value that reads as real." in text
+    assert "Never add a fallback to make a unit pass." in text
+    assert "only when the thought, a line in `decided` or a map file of the project asks for it" in text
+    assert "Write a predicate that fails when only a fallback ran." in text
+
+
+def test_the_prompt_tells_the_thinker_to_read_the_map_before_the_first_task_move_and_to_doubt_a_stale_one():
+    """The project sentence: `map` lists the project's own map files; read them first, and doubt one the code
+    contradicts."""
+    (paragraph,) = [line for line in PROMPT.read_text().splitlines() if line.startswith("Map: ")]
+    assert "lists the project's own map files, as paths relative to the workspace" in paragraph
+    assert "Read them before the first `task` move." in paragraph
+    assert "Doubt a map that the code contradicts." in paragraph
+
+
+def _doctrine_block(prompt: str) -> str:
+    """The doctrine paragraph with its table: the `Doctrine: ` line and the blank and table lines after it, up to the
+    next paragraph."""
+    lines = prompt.splitlines()
+    start = next(n for n, line in enumerate(lines) if line.startswith("Doctrine: "))
+    end = next((n for n in range(start + 1, len(lines)) if lines[n].strip() and not lines[n].startswith("|")),
+               len(lines))
+    return "\n".join(lines[start:end])
+
+
+def test_the_doctrine_paragraph_names_exactly_the_files_in_the_doctrine_folder():
+    """The prompt's table is the folder's only index: each file it names exists, and it names each file in the
+    folder, so a file added or removed on one side alone fails here."""
+    named = set(re.findall(r"`([^`/]+\.md)`", _doctrine_block(PROMPT.read_text())))
+    folder = {path.name for path in DOCTRINE.iterdir()}  # every entry: the reach covers them all
+    assert named and named == folder, (named, folder)
+
+
+def test_the_message_carries_the_doctrine_path_only_when_the_folder_exists(task: Task, root: Root):
+    assert root.doctrine_dir == root.path / "doctrine"
+    assert "doctrine" not in director.thinker_message(task, Caps(), [])
+    assert "doctrine" not in director.thinker_message(task, Caps(), [], doctrine=root.doctrine_dir)  # no folder
+    root.path.mkdir(parents=True)
+    root.doctrine_dir.write_text("a file, not a folder\n")
+    assert "doctrine" not in director.thinker_message(task, Caps(), [], doctrine=root.doctrine_dir)
+    root.doctrine_dir.unlink()
+    root.doctrine_dir.mkdir()
+    (root.doctrine_dir / "rules.md").write_text("never in the message\n")
+    message = director.thinker_message(task, Caps(), [], doctrine=root.doctrine_dir)
+    assert message["doctrine"] == str(root.doctrine_dir) and Path(message["doctrine"]).is_absolute()
+    assert "never in the message" not in json.dumps(message)  # the path only, never a file's text
+
+
+def test_the_map_lists_the_workspace_s_map_files_in_order_and_is_absent_for_a_bare_workspace(
+    task: Task, tmp_path: Path
+):
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    task.workspace = str(workspace)
+    assert director.project_map(task.workspace) == [] and "map" not in director.thinker_message(task, Caps(), [])
+    (workspace / "CLAUDE.md").mkdir()  # a directory is no map file
+    (workspace / "notes").mkdir()
+    (workspace / "notes" / "MAP.md").write_text("notes\n")  # the operator's own map file, named in the profile
+    (tmp_path / "readme.txt").write_text("# r\n")
+    (workspace / "README.md").symlink_to(tmp_path / "readme.txt")  # a link never counts: it may point out of the workspace
+    assert "map" not in director.thinker_message(task, Caps(), [])  # the profile's file counts only when the profile names it
+    assert director.thinker_message(task, Caps(), [], extra_map=["notes/MAP.md"])["map"] == ["notes/MAP.md"]
+    (workspace / "CLAUDE.md").rmdir()
+    (workspace / "CLAUDE.md").write_text("# map\n")
+    (workspace / "README.md").unlink()
+    (workspace / "README.md").write_text("# r\n")  # a regular file in place of the link
+    (workspace / "CLAUDE.md").chmod(0)  # listed, never read
+    assert director.thinker_message(task, Caps(), [])["map"] == ["CLAUDE.md", "README.md"]
+    extra = ["notes/MAP.md", "README.md", "notes/MAP.md", "absent.md"]  # fixed first, duplicates dropped, missing skipped
+    assert director.project_map(task.workspace, extra) == ["CLAUDE.md", "README.md", "notes/MAP.md"]
+    assert director.project_map(task.workspace) == list(director.MAP_FILES)
+
+
+def test_a_doctrine_folder_adds_one_add_dir_naming_it_exactly_and_its_path_to_the_message(seeded: Root, task: Task):
+    """Without the folder the call is the one the first test pins; with it, a second `--add-dir` right after the
+    workspace's names the folder exactly, never the brain root, whose `state/` holds the console token."""
+    bare = director.argv(task, Caps(), seeded)
+    assert bare.count("--add-dir") == 1 and str(seeded.doctrine_dir) not in bare
+    seeded.doctrine_dir.mkdir()
+    at = bare.index("/tmp/ws") + 1
+    assert director.argv(task, Caps(), seeded) == bare[:at] + ["--add-dir", str(seeded.doctrine_dir)] + bare[at:]
+    assert str(seeded.path) not in director.argv(task, Caps(), seeded)
+    runner = ScriptedRunner([_reply(_task_move(UNIT))], [])
+    director.next_move(task, Caps(), seeded, runner)
+    argv, stdin, _, _ = runner.calls[0]
+    assert argv[at:at + 2] == ["--add-dir", str(seeded.doctrine_dir)] and argv.count("--add-dir") == 2
+    assert json.loads(stdin)["doctrine"] == str(seeded.doctrine_dir)
+
+
+def test_a_symlinked_doctrine_folder_grants_nothing(seeded: Root, task: Task):
+    """A link named `doctrine` (to the root, or anywhere) is not a folder: no second `--add-dir`, no `doctrine` key,
+    so the reach can never widen past the real folder."""
+    seeded.doctrine_dir.symlink_to(seeded.path, target_is_directory=True)
+    assert seeded.doctrine_dir.is_dir()
+    argv = director.argv(task, Caps(), seeded)
+    assert argv.count("--add-dir") == 1 and str(seeded.doctrine_dir) not in argv
+    assert "doctrine" not in director.thinker_message(task, Caps(), [], doctrine=seeded.doctrine_dir)
+
+
+def test_the_worker_and_the_reader_get_no_doctrine_path_in_their_argv_or_message(root: Root, task: Task):
+    """Only the thinker reads doctrine: with the folder in place, the editor's and the reader's calls name no doctrine
+    path and add no directory, and their messages carry none."""
+    from protean.graph import gate
+    from protean.state import Move
+    root.path.mkdir(parents=True)
+    for prompt in (root.thinker_prompt, root.editor_prompt, root.reader_prompt):
+        prompt.write_text("# prompt\n")
+    root.doctrine_dir.mkdir()
+    doctrine, clone = str(root.doctrine_dir), root.clones_dir(task.id) / "u1"
+    assert doctrine in director.argv(task, Caps(), root)
+    for argv in (worker.argv(task, Caps(), root, clone, "sandbox-exec", task.units[0]),
+                 reader.argv(task, Caps(), root, clone, "sandbox-exec")):
+        assert "--add-dir" not in argv and not any(doctrine in arg for arg in argv), argv
+    for message in (worker.message(task.units[0]), worker.explore_message(Move(id="m1", kind="explore", brief="b")),
+                    reader.message(gate.brief(task, task.units[0], root))):
+        assert doctrine not in message and '"doctrine"' not in message, message

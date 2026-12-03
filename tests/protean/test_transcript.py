@@ -19,7 +19,7 @@ from pathlib import Path
 
 import pytest
 
-from protean import loop, state
+from protean import beat, state
 from protean.dry import ScriptedRunner, make_workspace
 from protean.graph import worker
 from protean.graph.budget import Caps
@@ -118,7 +118,7 @@ def test_the_editor_streams_its_transcript_to_the_console_during_the_call_and_no
             stream.close()
 
     thread, seen = _in_client_thread(script)
-    task = loop.run("g", workspace, root, Caps(), runner, unattended=0.2)
+    task = beat.run("g", workspace, root, Caps(), runner, unattended=0.2)
     thread.join(15)
     assert "error" not in seen, repr(seen.get("error"))
     assert _parked_on_a_thought(root, task) and [u.status for u in task.units] == ["passed"]
@@ -210,8 +210,8 @@ def test_real_runner_hands_over_each_line_while_the_process_runs(tmp_path: Path)
         if line == "one":
             gate.touch()  # the process waits for this file before it prints its second line
 
-    res = real_runner(["sh", "-c", f"cat >/dev/null; echo one; while [ ! -e {gate} ]; do sleep 0.02; done; "
-                                   "echo two; echo err >&2; exit 3"], "stdin", tmp_path, 10, on_line=on_line)
+    res = real_runner(["sh", "-c", (f"cat >/dev/null; echo one; while [ ! -e {gate} ]; do sleep 0.02; done; "
+                                   "echo two; echo err >&2; exit 3")], "stdin", tmp_path, 10, on_line=on_line)
     assert seen == [("one", False), ("two", True)]
     assert (res.returncode, res.stdout, res.stderr, res.timed_out) == (3, "one\ntwo\n", "err\n", False)
 

@@ -20,7 +20,7 @@ from pathlib import Path
 
 import pytest
 
-from protean import cli, loop, state
+from protean import beat, state
 from protean.dry import REPO, ScriptedRunner, make_workspace, scenario_runner
 from protean.graph import console, director, gate, grade, reader, worker
 from protean.graph.budget import Caps
@@ -179,10 +179,10 @@ def test_decode_refuses_each_bad_parent_naming_the_unit_and_the_predicate(tmp_pa
     reply, errors = _decode(plan["task"], task)
     unknown = "is no predicate of a unit in the task (parents name accepted predicates as \"<unit> <pid>\")"
     assert reply is None and errors == [
-        "unit 'u-14': a unit whose predicates carry parents needs a non-empty rationale (what the parents promised "
-        "and how the children together keep it)",
-        "unit 'u-17': a unit whose predicates carry parents needs a non-empty rationale (what the parents promised "
-        "and how the children together keep it)",
+        ("unit 'u-14': a unit whose predicates carry parents needs a non-empty rationale (what the parents promised "
+        "and how the children together keep it)"),
+        ("unit 'u-17': a unit whose predicates carry parents needs a non-empty rationale (what the parents promised "
+        "and how the children together keep it)"),
         "unit 'u-19': p1 file_exists: parents must be a list of \"<unit> <pid>\" ids",
         f"unit 'u-10': p1 file_exists: parent 'u-9 p1' {unknown}",
         f"unit 'u-10': p1 file_exists: parent 'u-1 p9' {unknown}",
@@ -240,7 +240,7 @@ class Spy:
 def test_the_branch_scenario_admits_grades_the_children_and_retires_the_parent(env: tuple[Root, Path]):
     root, workspace = env
     spy = Spy(scenario_runner("branch"))
-    task = loop.run("branch", workspace, root, Caps(), spy, unattended=0.0, notify=None)
+    task = beat.run("branch", workspace, root, Caps(), spy, unattended=0.0, notify=None)
     assert _rested(task) and [m.kind for m in task.moves] == ["task", "task", "rest"]
     assert [(u.id, u.status, u.integrated) for u in task.units] == [
         ("u-1", "passed", True), ("u-2", "passed", True), ("u-3", "passed", True)]
@@ -314,8 +314,8 @@ def test_the_branch_scenario_admits_grades_the_children_and_retires_the_parent(e
 @pytest.mark.parametrize("answer, reason, line", [
     (NO, "no", f"unit 'u-2': branch refused by the reader: {NO_NOTE}"),
     (_read("", 0.1, is_error=True, subtype="error_during_execution"), "error",
-     "unit 'u-2': branch refused, the reader gave no verdict (error): the reader call ended in error: "
-     "error_during_execution"),
+     ("unit 'u-2': branch refused, the reader gave no verdict (error): the reader call ended in error: "
+     "error_during_execution")),
 ])
 def test_a_refused_branch_returns_the_plan_with_the_line_and_no_worker_call(
     env: tuple[Root, Path], answer: dict, reason: str, line: str
@@ -324,7 +324,7 @@ def test_a_refused_branch_returns_the_plan_with_the_line_and_no_worker_call(
     runner = ScriptedRunner(
         [_reply({"task": [U1]}), _reply({"task": [BRANCH]}), _reply({"task": [PLAIN]}), _reply({"rest": True})],
         [W_STATS, W_SHIM], [answer])
-    task = loop.run("g", workspace, root, Caps(), runner, unattended=0.0, notify=None)
+    task = beat.run("g", workspace, root, Caps(), runner, unattended=0.0, notify=None)
     assert _seats(runner) == ["director", "worker", "director", "reader", "director", "worker", "director"]
     assert _rested(task) and [(u.id, u.status) for u in task.units] == [("u-1", "passed"), ("u-2", "passed")]
     assert task.units[1].predicates[0].parents == [] and task.units[0].predicates[0].children == []
@@ -434,12 +434,12 @@ def test_the_reader_cap_is_clipped_like_any_seat_and_no_call_starts_under_the_fl
     # the reader's own budget (2026-10-20): $7.00 less nothing, then less the first call's 0.05 and the unbooked 0.20,
     # both well above the $2.00 per-call cap; the allowance's $1.23 left never clips a reader call
     assert caps == ["2.00", "2.00"]
-    from protean.state import Call  # noqa: PLC0415 — one booked reader call that leaves $0.40 of the reader's budget
+    from protean.state import Call  # one booked reader call that leaves $0.40 of the reader's budget
     task.calls.append(Call(id="c-r", seat="reader", attempt=1, cap_usd=3.0, outcome="ok", charge_usd=6.5, booked=True))
     floor = gate.admit(task, [u2], Caps(), root, runner)
     assert len(runner.calls) == 2 and floor.refused == [
-        "unit 'u-2': branch refused, the reader gave no verdict (floor): no reader call: reader_max_usd: remaining "
-        "$0.40 below the $0.50 call floor"]
+        ("unit 'u-2': branch refused, the reader gave no verdict (floor): no reader call: reader_max_usd: remaining "
+        "$0.40 below the $0.50 call floor")]
 
 
 def test_an_interrupted_reader_call_books_the_unbooked_spend_with_its_cap(accepted: tuple[Root, Task, Unit]):
@@ -490,7 +490,7 @@ def test_a_branching_candidate_whose_child_fails_is_rejected_and_its_parents_are
         [_reply({"task": [U1]}), _reply({"task": [BRANCH]}), _reply({"task": [NOTES]}),
          _reply({"ask": "u-2 failed: rename again?"})],
         [W_STATS, W_NO_MEAN, W_NO_MEAN, W_NOTES], [YES])
-    task = loop.run("g", workspace, root, Caps(), runner, unattended=0.0, notify=None)
+    task = beat.run("g", workspace, root, Caps(), runner, unattended=0.0, notify=None)
     assert task.terminal == "interrupted" and [(u.id, u.status) for u in task.units] == [
         ("u-1", "passed"), ("u-2", "failed"), ("u-3", "passed")]
     missing = {"p1": "file_contains: metrics.py does not contain 'def mean'"}
@@ -515,7 +515,7 @@ def test_passing_children_do_not_excuse_an_unrelated_accepted_predicate(env: tup
         {"kind": "file_contains", "args": {"path": "keep.txt", "text": "keep"}}]}
     runner = ScriptedRunner([_reply({"task": [pair]}), _reply({"task": [BRANCH]}), _reply({"rest": True})],
                             [W_PAIR, W_RENAME_CLOBBER, W_RENAME], [YES])
-    task = loop.run("g", workspace, root, Caps(), runner, unattended=0.0, notify=None)
+    task = beat.run("g", workspace, root, Caps(), runner, unattended=0.0, notify=None)
     assert _rested(task) and [(u.id, u.status) for u in task.units] == [("u-1", "passed"), ("u-2", "passed")]
     excused = {"unit": "u-1", "id": "p1", "result": "excused", "children": ["u-2 p1"]}
     assert _seen(root, task.id) == [
@@ -536,7 +536,7 @@ def test_another_units_candidate_still_breaks_a_parent_while_the_branching_unit_
     notes, branch = NOTES | {"id": "u-2"}, BRANCH | {"id": "u-3"}
     runner = ScriptedRunner([_reply({"task": [U1]}), _reply({"task": [notes, branch]}), _reply({"rest": True})],
                             [W_STATS, W_NOTES_DROP, W_NOTES, W_RENAME], [YES])
-    task = loop.run("g", workspace, root, Caps(), runner, unattended=0.0, notify=None)
+    task = beat.run("g", workspace, root, Caps(), runner, unattended=0.0, notify=None)
     assert _rested(task) and [(u.id, u.status) for u in task.units] == [
         ("u-1", "passed"), ("u-2", "passed"), ("u-3", "passed")]
     assert _seats(runner) == ["director", "worker", "director", "reader", "worker", "worker", "worker", "director"]
@@ -584,10 +584,10 @@ def test_in_hold_admission_runs_after_approve_and_a_refusal_drops_the_plan_with_
         [_reply({"task": [U1]}), _reply({"task": [BRANCH]}), _reply({"task": [PLAIN]})], [W_STATS], [NO])
 
     def approve_and_resume() -> Task:
-        assert loop.offline_op(root, caps, "approve", {})["event"] == "approve"
-        return loop.resume(root, caps, runner, unattended=0.0, notify=None)
+        assert beat.offline_op(root, caps, "approve", {})["event"] == "approve"
+        return beat.resume(root, caps, runner, unattended=0.0, notify=None)
 
-    task = loop.run("g", workspace, root, caps, runner, unattended=0.0, notify=None, mode="hold")
+    task = beat.run("g", workspace, root, caps, runner, unattended=0.0, notify=None, mode="hold")
     assert task.held.kind == "plan" and _seats(runner) == ["director"]
     task = approve_and_resume()  # u-1 runs; the branch plan is held, no reader call yet
     assert task.held.units[0].id == "u-2" and _seats(runner) == ["director", "worker", "director"]
@@ -639,14 +639,14 @@ def test_a_timed_out_admission_reader_holds_the_plan_and_the_run_until_yes(env: 
     root, workspace = env
     runner = ScriptedRunner([_reply({"task": [U1]}), _reply({"task": [BRANCH]}), _reply({"rest": True})],
                             [W_STATS, W_SHIM], [{"timed_out": True}, YES])
-    task = loop.run("g", workspace, root, Caps(), runner, unattended=0.0, notify=None)
+    task = beat.run("g", workspace, root, Caps(), runner, unattended=0.0, notify=None)
     assert _seats(runner) == ["director", "worker", "director", "reader"]
     assert task.terminal == "interrupted" and [u.id for u in task.units] == ["u-1"]
     assert (task.held.kind, task.held.admitted, [u.id for u in task.held.units]) == ("plan", False, ["u-2"])
     (held,) = state.open_questions(task)
     assert held.reason == "unknown_spend"
-    loop.offline_op(root, Caps(), "answer", {"id": held.id, "text": "yes"})
-    task = loop.resume(root, Caps(), runner, unattended=0.0, notify=None)
+    beat.offline_op(root, Caps(), "answer", {"id": held.id, "text": "yes"})
+    task = beat.resume(root, Caps(), runner, unattended=0.0, notify=None)
     assert _seats(runner) == ["director", "worker", "director", "reader", "reader", "worker", "director"]
     assert _rested(task) and [(u.id, u.status) for u in task.units] == [("u-1", "passed"), ("u-2", "passed")]
     assert [c.outcome for c in task.calls if c.seat == "reader"] == ["timed_out", "ok"]

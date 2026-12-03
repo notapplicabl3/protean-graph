@@ -14,13 +14,27 @@ from pathlib import Path
 
 import pytest
 
-from protean import loop
+from protean import beat
+from protean.dry import FIXTURES, REPO, ScriptedRunner, make_workspace, read_jsonl
 from protean.graph import console, director
 from protean.graph.budget import Caps, tokens_of
-from protean.dry import FIXTURES, REPO, ScriptedRunner, make_workspace, read_jsonl
 from protean.runner import RunResult
-from protean.state import (MOVE_KINDS, Call, Move, Predicate, Root, Task, Unit, current, from_json, load,
-                           open_questions, save, set_current, to_json)
+from protean.state import (
+    MOVE_KINDS,
+    Call,
+    Move,
+    Predicate,
+    Root,
+    Task,
+    Unit,
+    current,
+    from_json,
+    load,
+    open_questions,
+    save,
+    set_current,
+    to_json,
+)
 
 UNIT = {"id": "u-1", "intent": "write a.txt", "predicates": [{"kind": "file_exists", "args": {"path": "a.txt"}}]}
 PASS = {"write": {"a.txt": "A\n"}, "commit": True, "exit_code": 0, "result": "wrote a.txt", "total_cost_usd": 0.5}
@@ -63,7 +77,7 @@ def _task(root: Root, workspace: Path, **fields: object) -> Task:
 def _answer(root: Root, text: str) -> None:
     """`protean ctl answer` on the parked task's open question, no brain live."""
     (asked,) = open_questions(current(root))
-    loop.offline_op(root, Caps(), "answer", {"id": asked.id, "text": text})
+    beat.offline_op(root, Caps(), "answer", {"id": asked.id, "text": text})
 
 
 def _rested(task: Task) -> bool:
@@ -75,11 +89,11 @@ def _calls(root: Root, task_id: str) -> list[dict]:
 
 
 # A separate process runs one tick and is SIGKILLed: either inside the model call, after serving the
-# listed director replies, or right after the director seat returned, before the loop booked its cost.
+# listed director replies, or right after the director seat returned, before the beat booked its cost.
 KILL = """
 import json, os, signal, sys
 from pathlib import Path
-from protean import loop, state
+from protean import beat, state
 from protean.dry import ScriptedRunner
 from protean.graph import director
 from protean.graph.budget import Caps
@@ -99,7 +113,7 @@ else:
         if not scripted.director or "Write" in argv:
             die()
         return scripted(argv, stdin, cwd, timeout)
-loop.run_tick(state.current(root), Caps(), root, runner)
+beat.run_tick(state.current(root), Caps(), root, runner)
 """
 
 
@@ -127,12 +141,12 @@ def test_a_call_killed_before_its_receipt_is_booked_once_at_its_reserved_cap_acr
         "worker" if seat == "explore" else seat, "pending", cap, False, 1.0)
     assert call.unit == ("u-1" if seat == "worker" else None)
     runner = ScriptedRunner([], [])
-    first = loop.resume(root, Caps(), runner)
+    first = beat.resume(root, Caps(), runner)
     (lost,) = first.calls
     assert (lost.outcome, lost.actual_usd, [(q.reason, q.context) for q in open_questions(first)]) == (
         "lost", "UNKNOWN", [("unknown_spend", {"unknown_spend": [call.id]})])
     after_first = first.cost_usd
-    after_second = loop.resume(root, Caps(), runner).cost_usd
+    after_second = beat.resume(root, Caps(), runner).cost_usd
     assert after_first == after_second == 1.0 + cap
     assert [c.charge_usd for c in load(root, task.id).calls] == [cap]
     assert [e["id"] for e in _calls(root, task.id)] == [call.id]
@@ -145,7 +159,7 @@ def test_lost_spend_is_unknown_and_paid_work_waits_on_a_runtime_question_until_t
                  units=[Unit("u-1", "write a.txt", [Predicate("file_exists", {"path": "a.txt"})])])
     _hard_kill(root)
     runner = ScriptedRunner([_reply({"rest": True})], [PASS])
-    task = loop.resume(root, Caps(), runner)
+    task = beat.resume(root, Caps(), runner)
     (call,) = task.calls
     assert (call.outcome, call.actual_usd, call.receipt_cost_usd, call.charge_usd) == ("lost", "UNKNOWN", None, 4.0)
     (held,) = open_questions(task)
@@ -153,9 +167,9 @@ def test_lost_spend_is_unknown_and_paid_work_waits_on_a_runtime_question_until_t
     assert held.context == {"unknown_spend": [call.id]} and load(root, task.id).questions == [held]
     with pytest.raises(console.Refused, match="only `yes`"):
         _answer(root, "not sure yet\n")
-    assert loop.resume(root, Caps(), runner).terminal == "interrupted" and runner.calls == []
+    assert beat.resume(root, Caps(), runner).terminal == "interrupted" and runner.calls == []
     _answer(root, "yes, continue")
-    task = loop.resume(root, Caps(), runner)
+    task = beat.resume(root, Caps(), runner)
     assert _rested(task) and len(runner.calls) == 2
     assert round(task.cost_usd, 2) == round(1.0 + 4.0 + 0.5 + 0.1, 2)
     assert [c.charge_usd for c in task.calls if c.id == call.id] == [4.0]
@@ -168,10 +182,10 @@ def test_abandoning_a_killed_task_still_books_the_lost_call_and_asks_nothing(env
     root, workspace = env
     task = _task(root, workspace, cost_usd=1.0)
     _hard_kill(root)
-    task = loop.resume(root, Caps(), ScriptedRunner([], []), abandon=True)
+    task = beat.resume(root, Caps(), ScriptedRunner([], []), abandon=True)
     assert (task.terminal, task.stop_reason, task.questions, task.cost_usd) == ("stopped", "abandoned", [], 3.0)
     assert [(c.outcome, c.actual_usd, c.booked) for c in task.calls] == [("lost", "UNKNOWN", True)]
-    assert loop.resume(root, Caps(), ScriptedRunner([], [])).cost_usd == 3.0
+    assert beat.resume(root, Caps(), ScriptedRunner([], [])).cost_usd == 3.0
 
 
 def test_a_kill_during_the_retry_recovers_the_first_call_from_its_receipt_and_holds_on_the_second(
@@ -182,7 +196,7 @@ def test_a_kill_during_the_retry_recovers_the_first_call_from_its_receipt_and_ho
     _hard_kill(root, "call", [_reply({"nonsense": 1}, cost=0.3)])
     first, second = load(root, task.id).calls
     assert (first.outcome, first.charge_usd, first.booked, second.outcome) == ("ok", 0.3, False, "pending")
-    task = loop.resume(root, Caps(), ScriptedRunner([], []))
+    task = beat.resume(root, Caps(), ScriptedRunner([], []))
     assert round(task.cost_usd, 2) == round(1.0 + 0.3 + 2.0, 2)
     assert [(c.outcome, c.actual_usd) for c in task.calls] == [("ok", 0.3), ("lost", "UNKNOWN")]
     assert task.terminal == "interrupted" and [q.reason for q in open_questions(task)] == ["unknown_spend"]
@@ -196,7 +210,7 @@ def test_a_call_killed_after_its_receipt_is_reconciled_from_it_without_holding_p
     assert (call.outcome, call.receipt_cost_usd, call.booked, load(root, task.id).cost_usd) == ("ok", 0.3, False, 1.0)
     # the resumed warm session's receipt reports its whole spend so far, 0.3 + 0.1: the call is charged the 0.1 it added
     runner = ScriptedRunner([_reply({"ask": "which file?"}, cost=0.4)], [])
-    task = loop.resume(root, Caps(), runner)
+    task = beat.resume(root, Caps(), runner)
     assert [q.text for q in open_questions(task)] == ["which file?"] and len(runner.calls) == 1
     assert round(task.cost_usd, 2) == round(1.0 + 0.3 + 0.1, 2)
     assert [(c.charge_usd, c.booked) for c in task.calls] == [(0.3, True), (0.1, True)]
@@ -208,15 +222,15 @@ def test_a_ctrl_c_call_is_booked_once_and_holds_paid_work_until_yes(env: tuple[R
     def interrupt(argv, stdin, cwd, timeout):
         raise KeyboardInterrupt
     with pytest.raises(KeyboardInterrupt):
-        loop.run_tick(task, Caps(), root, interrupt)
+        beat.run_tick(task, Caps(), root, interrupt)
     saved = load(root, task.id)
     (call,) = saved.calls
     assert (call.outcome, call.charge_usd, call.booked, call.receipt_cost_usd) == ("interrupted", 4.0, True, None)
     assert [(q.reason, q.context) for q in open_questions(saved)] == [("unknown_spend", {"unknown_spend": [call.id]})]
     runner = ScriptedRunner([_reply({"rest": True})], [PASS])
-    assert loop.resume(root, Caps(), runner).terminal == "interrupted" and runner.calls == []
+    assert beat.resume(root, Caps(), runner).terminal == "interrupted" and runner.calls == []
     _answer(root, "yes")
-    task = loop.resume(root, Caps(), runner)
+    task = beat.resume(root, Caps(), runner)
     assert _rested(task) and round(task.cost_usd, 2) == 4.6
     assert [c.charge_usd for c in task.calls if c.id == call.id] == [4.0]
     assert [q.reason for q in task.questions] == ["unknown_spend"]  # booked once: no second question on resume
@@ -225,7 +239,7 @@ def test_a_ctrl_c_call_is_booked_once_and_holds_paid_work_until_yes(env: tuple[R
 def test_every_call_record_carries_the_receipt_fields_and_missing_tokens_are_null(env: tuple[Root, Path]):
     root, workspace = env
     runner = ScriptedRunner(read_jsonl(FIXTURES / "dry/director.jsonl"), read_jsonl(FIXTURES / "dry/worker.jsonl"))
-    task = loop.run("dry", workspace, root, Caps(), runner)
+    task = beat.run("dry", workspace, root, Caps(), runner)
     assert _rested(task) and len(task.calls) == len(runner.calls) == 4
     for call, (argv, stdin, _, _) in zip(task.calls, runner.calls):
         assert RECORD_FIELDS <= asdict(call).keys()
@@ -248,7 +262,7 @@ def test_every_call_record_carries_the_receipt_fields_and_missing_tokens_are_nul
 def test_a_call_with_no_receipt_records_its_cap_charge_and_nothing_it_could_not_measure(env: tuple[Root, Path]):
     root, workspace = env
     task = _task(root, workspace)
-    loop.run_tick(task, Caps(), root, lambda *_: RunResult(-9, "", "", True))
+    beat.run_tick(task, Caps(), root, lambda *_: RunResult(-9, "", "", True))
     records = [(c.attempt, c.outcome, c.charge_usd, c.receipt_cost_usd, c.actual_usd, c.session_id) for c in task.calls]
     assert records == [(1, "timed_out", 2.0, None, "UNKNOWN", None)]  # never retried: paid work holds instead
     assert all(c.tokens == NO_TOKENS for c in task.calls) and task.cost_usd == 2.0
@@ -259,7 +273,7 @@ def test_a_capped_call_records_its_receipt_cost_beside_its_cap(env: tuple[Root, 
     task = _task(root, workspace)
     capped = json.loads((CAPTURES / "p4-at-cap.stdout.json").read_text())
     replies = [RunResult(1, json.dumps(capped), ""), RunResult(0, json.dumps(_reply({"ask": "q?"})), "")]
-    loop.run_tick(task, Caps(), root, lambda *_: replies.pop(0))
+    beat.run_tick(task, Caps(), root, lambda *_: replies.pop(0))
     first = task.calls[0]
     assert (first.outcome, first.subtype, first.cap_usd) == ("error", "error_max_budget_usd", 2.0)
     assert first.receipt_cost_usd == first.charge_usd == capped["total_cost_usd"]
@@ -285,7 +299,7 @@ def _verdicts(root: Root, task_id: str) -> list[dict]:
 def test_a_graded_candidate_records_its_rechecks_and_an_empty_set_when_nothing_is_accepted(env: tuple[Root, Path]):
     root, workspace = env
     runner = ScriptedRunner(read_jsonl(FIXTURES / "deps/director.jsonl"), read_jsonl(FIXTURES / "deps/worker.jsonl"))
-    task = loop.run("deps", workspace, root, Caps(), runner)
+    task = beat.run("deps", workspace, root, Caps(), runner)
     by_id = {u.id: u for u in task.units}
     assert [(v["unit"], v["recheck"]) for v in _verdicts(root, task.id)] == [
         ("u-1", {"candidate": by_id["u-1"].candidate, "predicates": []}),
@@ -299,7 +313,7 @@ def test_a_broken_recheck_is_recorded_with_its_result(env: tuple[Root, Path]):
     root, workspace = env
     runner = ScriptedRunner(read_jsonl(FIXTURES / "deps-broken/director.jsonl"),
                             read_jsonl(FIXTURES / "deps-broken/worker.jsonl"))
-    task = loop.run("deps-broken", workspace, root, Caps(), runner)
+    task = beat.run("deps-broken", workspace, root, Caps(), runner)
     first, *broken = _verdicts(root, task.id)
     assert first["recheck"]["predicates"] == []
     assert [v["recheck"]["predicates"] for v in broken] == [[{"unit": "u-1", "id": "p1", "result": "failed"}]] * 2
@@ -309,7 +323,7 @@ def test_a_broken_recheck_is_recorded_with_its_result(env: tuple[Root, Path]):
 def test_an_attempt_whose_own_grade_never_ran_records_no_recheck(env: tuple[Root, Path]):
     root, workspace = env
     runner = ScriptedRunner(read_jsonl(FIXTURES / "stuck/director.jsonl"), read_jsonl(FIXTURES / "stuck/worker.jsonl"))
-    task = loop.run("stuck", workspace, root, Caps(), runner)
+    task = beat.run("stuck", workspace, root, Caps(), runner)
     verdicts = _verdicts(root, task.id)
     assert len(verdicts) == 2 and all("recheck" not in v for v in verdicts)
 
@@ -324,7 +338,7 @@ def test_an_old_task_json_loads_with_the_new_fields_at_their_defaults(root: Root
     assert "calls" not in json.loads(target.read_text())
     task = load(root, task_id)
     assert task.calls == [] and task.units and from_json(to_json(task)) == task
-    older = Call(**{"id": "c1", "seat": "director", "attempt": 1, "cap_usd": 2.0})
+    older = Call(id="c1", seat="director", attempt=1, cap_usd=2.0)
     assert (older.outcome, older.charge_usd, older.receipt_cost_usd, older.tokens, older.booked) == (
         "pending", None, None, NO_TOKENS, False)
 
@@ -336,16 +350,16 @@ def test_a_timed_out_director_call_holds_paid_work_and_is_not_retried(env: tuple
     root, workspace = env
     task = _task(root, workspace, cost_usd=1.0)
     runner = ScriptedRunner([{"timed_out": True}, _reply({"task": [UNIT]}), _reply({"rest": True})], [PASS])
-    loop.run_tick(task, Caps(), root, runner)
+    beat.run_tick(task, Caps(), root, runner)
     (call,) = task.calls
     assert (call.outcome, call.charge_usd, call.actual_usd, call.booked) == ("timed_out", 2.0, "UNKNOWN", True)
     assert len(runner.calls) == 1 and round(task.cost_usd, 2) == 3.0 and task.units == []
     (held,) = open_questions(task)
     assert (held.asker, held.reason, held.context) == ("runtime", "unknown_spend", {"unknown_spend": [call.id]})
     assert "timed_out" in held.text and load(root, task.id).questions == [held]
-    assert loop.resume(root, Caps(), runner).terminal == "interrupted" and len(runner.calls) == 1
+    assert beat.resume(root, Caps(), runner).terminal == "interrupted" and len(runner.calls) == 1
     _answer(root, "yes")
-    task = loop.resume(root, Caps(), runner)
+    task = beat.resume(root, Caps(), runner)
     assert _rested(task) and len(runner.calls) == 4 and round(task.cost_usd, 2) == 3.7
     assert [c.outcome for c in task.calls] == ["timed_out", "ok", "ok", "ok"]
     message = runner.calls[1][1]
@@ -356,15 +370,15 @@ def test_a_timed_out_worker_call_holds_paid_work_before_the_retry(env: tuple[Roo
     root, workspace = env
     task = _task(root, workspace, units=[Unit("u-1", "write a.txt", [Predicate("file_exists", {"path": "a.txt"})])])
     runner = ScriptedRunner([_reply({"rest": True})], [{"timed_out": True}, PASS])
-    loop.run_tick(task, Caps(), root, runner)
+    beat.run_tick(task, Caps(), root, runner)
     (call,) = task.calls
     assert (call.seat, call.outcome, call.charge_usd, call.actual_usd) == ("worker", "timed_out", 4.0, "UNKNOWN")
     assert (task.units[0].status, task.units[0].attempts) == ("pending", 1)
     (held,) = open_questions(task)
     assert (held.reason, held.context) == ("unknown_spend", {"unknown_spend": [call.id]})
-    assert loop.resume(root, Caps(), runner).terminal == "interrupted" and len(runner.calls) == 1
+    assert beat.resume(root, Caps(), runner).terminal == "interrupted" and len(runner.calls) == 1
     _answer(root, "yes")
-    task = loop.resume(root, Caps(), runner)
+    task = beat.resume(root, Caps(), runner)
     assert _rested(task) and [c.outcome for c in task.calls] == ["timed_out", "ok", "ok"]
     assert round(task.cost_usd, 2) == round(4.0 + 0.5 + 0.1, 2)
 
@@ -374,7 +388,7 @@ def test_a_worker_call_without_a_receipt_holds_paid_work(env: tuple[Root, Path])
     task = _task(root, workspace, units=[Unit("u-1", "write a.txt", [Predicate("file_exists", {"path": "a.txt"})])])
     def no_receipt(argv, stdin, cwd, timeout):
         return RunResult(0, "", "", False)
-    loop.run_tick(task, Caps(), root, no_receipt)
+    beat.run_tick(task, Caps(), root, no_receipt)
     (call,) = task.calls
     assert (call.outcome, call.actual_usd) == ("no_receipt", "UNKNOWN")
     assert [q.reason for q in open_questions(task)] == ["unknown_spend"]

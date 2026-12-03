@@ -7,13 +7,15 @@ from __future__ import annotations
 import fcntl
 import json
 import os
+import re
 import signal
+import subprocess
 import time
 from pathlib import Path
 
 import pytest
 
-from protean import cli
+from protean import cli, dry
 from protean.dry import ScriptedRunner
 from protean.state import Question, Root, Task, Thought, load, save, set_current
 
@@ -35,10 +37,27 @@ def test_dry_stuck_ends_interrupted_and_exits_12(capsys: pytest.CaptureFixture[s
     assert lines[-2].startswith("waiting: question q1 (director)") and "parks now" in lines[-2]
 
 
+CORE_SCENARIOS = ("branch", "deps", "deps-blocked", "deps-broken", "deps-delivery-only", "dry", "question", "stuck",
+                  "think", "think-rest", "weaken")  # the fixtures' scenarios; a connector's are in its own folder
+
+
 def test_an_unknown_scenario_is_a_usage_error(capsys: pytest.CaptureFixture[str]):
+    """The error names each known scenario: the core's, and each connector's (`dry.scenarios`)."""
     assert cli.main(["dry", "nope"]) == 2
-    assert ("unknown scenario 'nope' (known: branch, deps, deps-blocked, deps-broken, deps-delivery-only, dry, stuck, "
-            "think, think-rest, weaken)" in capsys.readouterr().err)
+    known = sorted(dry.scenarios())
+    assert set(CORE_SCENARIOS) <= set(known)
+    assert f"unknown scenario 'nope' (known: {', '.join(known)})" in capsys.readouterr().err
+
+
+def test_the_readme_names_every_dry_scenario_of_the_core():
+    """The README's `protean dry <scenario>` row names each scenario that the fixtures hold, and no other. A
+    connector's scenarios are named in its own guide section, so the row stays true when a connector folder is
+    deleted."""
+    readme = (dry.REPO / "README.md").read_text(encoding="utf-8")
+    (row,) = [line for line in readme.splitlines() if line.startswith("| `protean dry <scenario>`")]
+    listed = re.findall(r"`([a-z-]+)`", row.split("|")[2])
+    fixtures = sorted(p.name for p in dry.FIXTURES.iterdir() if (p / "director.jsonl").is_file())
+    assert sorted(listed) == fixtures == sorted(CORE_SCENARIOS)
 
 
 def test_status_on_an_empty_root_says_there_is_no_session(tmp_path: Path, capsys: pytest.CaptureFixture[str]):
@@ -183,7 +202,7 @@ def test_think_in_hold_holds_the_first_plan_until_approve_and_status_shows_it(
                               "result": json.dumps(reply)} for reply in (plan, rest)],
                             [{"write": {"a.txt": "A\n"}, "commit": True, "exit_code": 0, "result": "wrote a.txt",
                               "total_cost_usd": 0.5}])
-    workers = lambda: sum("Write" in argv for argv, _, _, _ in runner.calls)  # noqa: E731
+    workers = lambda: sum("Write" in argv for argv, _, _, _ in runner.calls)
     monkeypatch.setattr(cli, "real_runner", runner)
     brain = ["--brain", str(root.path)]
     assert cli.build_parser().parse_args(["think", "g", "--workspace", "w"]).mode == "auto"
@@ -224,3 +243,65 @@ def test_main_installs_its_own_sigint_handler_so_a_backgrounded_brain_still_stop
     finally:
         for signum, handler in saved.items():
             signal.signal(signum, handler)
+
+
+# --- the project registry: `protean think --project <name>` with no workspace clones the registered repository ---
+
+
+def _resting() -> ScriptedRunner:
+    return ScriptedRunner([{"type": "result", "is_error": False, "session_id": "s", "total_cost_usd": 0.1,
+                            "result": json.dumps({"rest": True, "state": {"standing": "Resting.", "open": []}})}], [])
+
+
+def _registry_brain(root: Root, profile: dict) -> list[str]:
+    root.path.mkdir(parents=True)
+    root.thinker_prompt.write_text("m\n")
+    root.editor_prompt.write_text("e\n")
+    (root.path / "operator.json").write_text(json.dumps(profile))
+    return ["--brain", str(root.path)]
+
+
+@pytest.mark.parametrize("project, named, profile_workspace, made", [
+    ("demo", False, False, "clone"),     # registered, no --workspace: a clone of the registered repository
+    ("demo", True, False, "named"),      # an explicit --workspace always wins
+    ("other", False, False, "scratch"),  # an unregistered project keeps the scratch repository
+    ("demo", False, True, "named"),      # the profile's own workspace comes before the registry
+])
+def test_think_takes_a_registered_project_s_clone_when_no_workspace_is_named(
+    root: Root, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+    project: str, named: bool, profile_workspace: bool, made: str
+):
+    from protean import state
+    from protean.dry import make_workspace
+    repo, other = make_workspace(tmp_path / "repo"), make_workspace(tmp_path / "ws")
+    profile = {"projects": {"demo": str(repo)}, **({"workspace": str(other)} if profile_workspace else {})}
+    brain = _registry_brain(root, profile)
+    monkeypatch.setattr(cli, "real_runner", _resting())
+    assert cli.main([*brain, "think", "g", "--project", project, *(["--workspace", str(other)] if named else [])]) == 12
+    task = state.current(root)
+    (start,) = [e for e in state.read_log(root, task.id) if e["event"] == "start"]
+    under_the_brain, out = root.path / "workspaces" / task.id, capsys.readouterr().out
+    assert task.project == project
+    if made == "clone":
+        assert (Path(task.workspace), start["clone_of"]) == (under_the_brain.resolve(), str(repo))
+        head = ["git", "rev-parse", "HEAD"]
+        assert (subprocess.run(head, cwd=under_the_brain, capture_output=True, text=True).stdout
+                == subprocess.run(head, cwd=repo, capture_output=True, text=True).stdout)
+        assert f"workspace: {task.workspace} (a clone of {repo})" in out
+    elif made == "scratch":
+        assert Path(task.workspace) == under_the_brain.resolve() and "clone_of" not in start
+        assert "(a fresh scratch repository: one empty commit)" in out
+    else:
+        assert task.workspace == str(other.resolve()) and "clone_of" not in start and not under_the_brain.exists()
+
+
+def test_think_on_a_registered_project_whose_repository_is_gone_is_a_usage_error_and_starts_nothing(
+    root: Root, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+):
+    from protean import state
+    brain = _registry_brain(root, {"projects": {"demo": str(tmp_path / "gone")}})
+    runner = _resting()
+    monkeypatch.setattr(cli, "real_runner", runner)
+    assert cli.main([*brain, "think", "g", "--project", "demo"]) == 2
+    assert f"project repository {tmp_path / 'gone'} is not a directory" in capsys.readouterr().err
+    assert (state.current(root), runner.calls, (root.path / "workspaces").exists()) == (None, [], False)

@@ -60,7 +60,7 @@ def _session(tmp_path: Path, files: dict[str, bytes], modes: dict[str, str] | No
 
 
 def _explore(task: Task, n: int, parent: str, files: dict[str, bytes], outcome: str = "landed") -> str:
-    """An explore branch `explore/<session>/<n>` committed on top of `parent`, and its move as the loop records it."""
+    """An explore branch `explore/<session>/<n>` committed on top of `parent`, and its move as the beat records it."""
     workspace, branch = Path(task.workspace), f"explore/{task.id}/{n}"
     tip = _commit(workspace, parent, files)
     _git(workspace, "update-ref", f"refs/heads/{branch}", tip)

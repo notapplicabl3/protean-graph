@@ -5,9 +5,9 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from protean import loop
-from protean.graph.budget import Caps
+from protean import beat
 from protean.dry import make_workspace
+from protean.graph.budget import Caps
 from protean.runner import RunResult
 from protean.state import Root, Task, save, set_current
 
@@ -33,7 +33,7 @@ def test_a_resumed_session_receipt_is_cumulative_and_the_call_is_charged_its_dif
     rest = json.dumps({"rest": True, "state": {"standing": "Resting.", "open": []}})
     replies = [_receipt("not a move", 1.0, (100, 400, 10, 50)),  # rejected, retried on the same session
                _receipt(rest, 1.5, (300, 450, 14, 80))]  # the session's total: this call added $0.50
-    loop.run_tick(task, Caps(), root, lambda *_: replies.pop(0))
+    beat.run_tick(task, Caps(), root, lambda *_: replies.pop(0))
     first, second = task.calls
     assert (first.charge_usd, first.actual_usd, first.receipt_cost_usd) == (1.0, 1.0, 1.0)
     assert (second.charge_usd, second.actual_usd, second.receipt_cost_usd) == (0.5, 0.5, 1.5)
