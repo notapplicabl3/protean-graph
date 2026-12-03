@@ -1,0 +1,33 @@
+{
+  "artifacts": {
+    "base": "4d5e6f7",
+    "branches": [
+      {
+        "branch": "task/task-20261018T090000",
+        "tip": "1a2b3c4d5e6f",
+        "paths": ["hello.txt", "notes/plan.md", "data/greetings.csv"]
+      },
+      {
+        "branch": "explore/task-20261018T090000/1",
+        "tip": "9f8e7d6c5b4a",
+        "paths": ["notes/hello-draft.md"]
+      }
+    ]
+  },
+  "delivered": {
+    "text": "## Delivered\n\n- `hello.txt` at the root says hello in one line.\n- The grader passed u-1 on its first attempt.\n\n## Open\n\n1. Whether the greeting names the project.\n2. Where a second greeting would live.\n\n> The explore's draft in notes/hello-draft.md stays unverified.\n\n```\nhello\n```",
+    "created": "2026-10-18T09:02:00+00:00",
+    "tick": 4,
+    "base": "4d5e6f7",
+    "tips": [{"branch": "task/task-20261018T090000", "tip": "1a2b3c4d5e6f"}],
+    "cost_usd": 0.12,
+    "total_usd": 0.37,
+    "cut": false
+  },
+  "fired": {
+    "tick": 4,
+    "walk": "w4b",
+    "fire": [{"node": "console", "move": "m4"}],
+    "walked": ["director", "console", "block", "describe", "save"]
+  }
+}

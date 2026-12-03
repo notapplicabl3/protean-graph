@@ -1,0 +1,10 @@
+{"ts": "2026-10-18T08:59:00+00:00", "event": "start", "thought": "Greet a newcomer to the workspace. The brief is attached.", "workspace": "/tmp/protean-dry-fixture/workspace", "mode": "auto", "files": ["f1"]}
+{"ts": "2026-10-18T08:59:10+00:00", "event": "ideas", "move": "m1", "tick": 1}
+{"ts": "2026-10-18T08:59:10+00:00", "event": "thought", "move": "m1", "kind": "ideas", "tick": 1, "standing": "The workspace holds only a README. Three ways to greet a newcomer are open."}
+{"ts": "2026-10-18T08:59:40+00:00", "event": "explore", "stage": "landed", "move": "m2", "tick": 2}
+{"ts": "2026-10-18T08:59:40+00:00", "event": "thought", "move": "m2", "kind": "explore", "tick": 2, "standing": "The explore drafted the greeting."}
+{"ts": "2026-10-18T09:00:20+00:00", "event": "think", "actor": "console", "live": true, "text": "Go with m1/i1: A hello.txt at the root says hello in one line.", "index": 1, "decide": false}
+{"ts": "2026-10-18T09:01:00+00:00", "event": "task", "move": "m3", "tick": 3}
+{"ts": "2026-10-18T09:01:00+00:00", "event": "thought", "move": "m3", "kind": "task", "tick": 3, "standing": "A task wrote hello.txt."}
+{"ts": "2026-10-18T09:02:00+00:00", "event": "ask", "move": "m4", "question": "q1", "tick": 4}
+{"ts": "2026-10-18T09:02:00+00:00", "event": "thought", "move": "m4", "kind": "ask", "tick": 4, "standing": "One choice is open."}

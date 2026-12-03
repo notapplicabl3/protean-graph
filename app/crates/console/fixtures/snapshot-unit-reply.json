@@ -1,0 +1,402 @@
+{
+ "task": "task-20261122T194747",
+ "thought": {
+  "thought": "dry scenario: question",
+  "standing": "The worker asked which port to use. The answer is 8080, so the config can finish.",
+  "open": [],
+  "decided": []
+ },
+ "workspace": "/tmp/protean-dry-fixture/workspace",
+ "project": "_root",
+ "live": true,
+ "tick": 2,
+ "terminal": null,
+ "stop_reason": "",
+ "paused": false,
+ "mode": "auto",
+ "held": null,
+ "awaiting_thought": false,
+ "doing": {
+  "call": "c6",
+  "seat": "describer",
+  "unit": null,
+  "attempt": 1,
+  "tick": 2,
+  "since": "2026-11-22T19:47:53+00:00",
+  "walk": "f1e2eac4bf574115b61f79c553e8904c"
+ },
+ "fired": {
+  "tick": 2,
+  "fire": [],
+  "walked": [
+   "open",
+   "schedule",
+   "thinker",
+   "close"
+  ],
+  "walk": "f1e2eac4bf574115b61f79c553e8904c",
+  "triggers": [
+   "question u-1"
+  ]
+ },
+ "graph": {
+  "nodes": [
+   {
+    "id": "thinker",
+    "name": "thinker",
+    "fired_by": "runtime",
+    "always": false,
+    "after": [],
+    "before": [],
+    "brings": [],
+    "within": [],
+    "queued": false,
+    "seats": [
+     "director"
+    ]
+   },
+   {
+    "id": "worker",
+    "name": "worker",
+    "fired_by": "thinker",
+    "always": false,
+    "after": [],
+    "before": [],
+    "brings": [
+     "grader",
+     "gate"
+    ],
+    "within": [],
+    "queued": true,
+    "seats": [
+     "worker"
+    ]
+   },
+   {
+    "id": "connectors",
+    "name": "connectors",
+    "fired_by": "thinker",
+    "always": false,
+    "after": [],
+    "before": [],
+    "brings": [
+     "grader",
+     "gate"
+    ],
+    "within": [],
+    "queued": true,
+    "seats": []
+   },
+   {
+    "id": "grader",
+    "name": "grader",
+    "fired_by": "runtime",
+    "always": false,
+    "after": [
+     "worker",
+     "connectors"
+    ],
+    "before": [],
+    "brings": [],
+    "within": [],
+    "queued": false,
+    "seats": []
+   },
+   {
+    "id": "gate",
+    "name": "gate",
+    "fired_by": "runtime",
+    "always": false,
+    "after": [
+     "grader"
+    ],
+    "before": [],
+    "brings": [],
+    "within": [
+     "thinker"
+    ],
+    "queued": false,
+    "seats": [
+     "reader"
+    ]
+   },
+   {
+    "id": "describer",
+    "name": "describer",
+    "fired_by": "runtime",
+    "always": true,
+    "after": [],
+    "before": [],
+    "brings": [],
+    "within": [],
+    "queued": false,
+    "seats": [
+     "describer"
+    ]
+   }
+  ],
+  "fires": {
+   "task": [
+    "worker"
+   ],
+   "explore": [
+    "worker"
+   ],
+   "ask": [
+    "console"
+   ],
+   "ideas": [
+    "console"
+   ],
+   "rest": [
+    "rest"
+   ],
+   "reply": [
+    "worker",
+    "connectors"
+   ],
+   "connect": [
+    "connectors"
+   ]
+  },
+  "shapes": {
+   "thinker": [
+    "open",
+    "schedule",
+    "thinker",
+    "close"
+   ],
+   "worker on a unit": [
+    "open",
+    "schedule",
+    "worker",
+    "grader",
+    "gate",
+    "close"
+   ],
+   "worker on an explore": [
+    "open",
+    "schedule",
+    "worker",
+    "close"
+   ],
+   "connectors on an order": [
+    "open",
+    "schedule",
+    "connectors",
+    "close"
+   ],
+   "connectors on an order's unit": [
+    "open",
+    "schedule",
+    "connectors",
+    "grader",
+    "gate",
+    "close"
+   ]
+  },
+  "beat": [
+   {
+    "name": "open",
+    "steps": [
+     "repair",
+     "block",
+     "budget",
+     "release"
+    ]
+   },
+   {
+    "name": "schedule",
+    "steps": [
+     "triage",
+     "pick",
+     "hold"
+    ]
+   },
+   {
+    "name": "step",
+    "steps": []
+   },
+   {
+    "name": "close",
+    "steps": [
+     "block",
+     "describer",
+     "save"
+    ]
+   }
+  ]
+ },
+ "cost_usd": 0.7000000000000001,
+ "ceilings": {
+  "max_usd": 50.0,
+  "max_ticks": 100,
+  "extra_usd": 0.0,
+  "extra_ticks": 0,
+  "accrued_usd": 0.024933276855153962,
+  "allowance_usd": 50.02493327685515,
+  "active_seconds": 2.2439949169638567,
+  "director_call_usd": 4.0,
+  "worker_call_usd": 8.0,
+  "reader_call_usd": 3.0,
+  "reader_max_usd": 7.0,
+  "reader_usd": 0.0,
+  "describer_call_usd": 1.0,
+  "describer_max_usd": 5.0,
+  "describer_usd": 0.1,
+  "connectors_usd": 0.0,
+  "counted_usd": 0.6000000000000001
+ },
+ "prices": {
+  "director": {
+   "input": 5.0,
+   "output": 25.0,
+   "cache_read": 0.5,
+   "cache_creation": 10.0
+  },
+  "worker": {
+   "input": 5.0,
+   "output": 25.0,
+   "cache_read": 0.5,
+   "cache_creation": 10.0
+  },
+  "reader": {
+   "input": 5.0,
+   "output": 25.0,
+   "cache_read": 0.5,
+   "cache_creation": 10.0
+  },
+  "describer": {
+   "input": 5.0,
+   "output": 25.0,
+   "cache_read": 0.5,
+   "cache_creation": 10.0
+  }
+ },
+ "units": [
+  {
+   "id": "u-1",
+   "intent": "Write config.txt with the server's host, then port.txt with the port it listens on.",
+   "summary": "",
+   "status": "pending",
+   "attempts": 0,
+   "needs": [],
+   "integrated": false,
+   "predicates": [
+    {
+     "kind": "file_contains",
+     "args": {
+      "path": "config.txt",
+      "text": "host: localhost"
+     }
+    },
+    {
+     "kind": "file_contains",
+     "args": {
+      "path": "port.txt",
+      "text": "8080"
+     }
+    }
+   ],
+   "question": null
+  },
+  {
+   "id": "u-2",
+   "intent": "Create hello.txt containing a greeting.",
+   "summary": "",
+   "status": "pending",
+   "attempts": 0,
+   "needs": [],
+   "integrated": false,
+   "predicates": [
+    {
+     "kind": "file_contains",
+     "args": {
+      "path": "hello.txt",
+      "text": "hello"
+     }
+    }
+   ],
+   "question": null
+  }
+ ],
+ "moves": [
+  {
+   "id": "m1",
+   "kind": "task",
+   "line": "task u-1, u-2",
+   "cost_usd": 0.5,
+   "outcome": "u-1 pending, u-2 pending",
+   "standing": "Two steps are planned: the server's config, and a greeting file.",
+   "branch": "task/task-20261122T194747",
+   "units": [
+    "u-1",
+    "u-2"
+   ]
+  },
+  {
+   "id": "m2",
+   "kind": "reply",
+   "line": "reply u-1: Use port 8080, the port the operator's proxy forwards to.",
+   "cost_usd": 0.1,
+   "outcome": "replied",
+   "standing": "The worker asked which port to use. The answer is 8080, so the config can finish.",
+   "unit": "u-1",
+   "answer": "Use port 8080, the port the operator's proxy forwards to."
+  }
+ ],
+ "artifacts": {
+  "base": "d92e8e54ed6037bcf89257f45fd12296b8dc68eb",
+  "branches": []
+ },
+ "delivered": {
+  "text": "**Delivered.** The scripted session ran its moves.\n\n**Where.** The dry workspace.\n\n**Unplanned, landed.** None.\n\n**Open.** None.",
+  "created": "2026-11-22T19:47:52+00:00",
+  "tick": 2,
+  "base": "d92e8e54ed6037bcf89257f45fd12296b8dc68eb",
+  "tips": [
+   {
+    "branch": "task/task-20261122T194747",
+    "tip": "d92e8e54ed6037bcf89257f45fd12296b8dc68eb"
+   }
+  ],
+  "cost_usd": 0.05,
+  "total_usd": 0.1,
+  "cut": false,
+  "seen": {
+   "thoughts": 0,
+   "moves": {
+    "m1": "u-1 pending, u-2 pending"
+   },
+   "units": {
+    "u-1": [
+     "pending",
+     false,
+     0
+    ],
+    "u-2": [
+     "pending",
+     false,
+     0
+    ]
+   },
+   "questions": {}
+  }
+ },
+ "accepted": null,
+ "landed": null,
+ "questions": [],
+ "thoughts": [],
+ "order": null,
+ "connectors": [],
+ "capabilities": [
+  "request_id",
+  "history",
+  "stream_offsets",
+  "walk",
+  "beat",
+  "files"
+ ],
+ "log_bytes": 6613,
+ "transcript_bytes": 1053
+}

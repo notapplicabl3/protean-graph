@@ -1,0 +1,351 @@
+{
+ "task": "task-20261122T194619",
+ "thought": {
+  "thought": "dry scenario: factory",
+  "standing": "The scan of every file is a broad task, so I wrote a report order for the factory. It waits for the operator's approve.",
+  "open": [
+   {
+    "id": "o1",
+    "line": "what the factory's report finds"
+   }
+  ],
+  "decided": []
+ },
+ "workspace": "/tmp/protean-dry-fixture/workspace",
+ "project": "_root",
+ "live": true,
+ "tick": 0,
+ "terminal": null,
+ "stop_reason": "",
+ "paused": false,
+ "mode": "auto",
+ "held": {
+  "kind": "order",
+  "approved": false,
+  "thoughts": 0,
+  "move": "m1",
+  "connector": "factory",
+  "rows": [
+   {
+    "label": "Goal",
+    "text": "Read every file of the workspace and report each note that is out of date, with its file and line."
+   },
+   {
+    "label": "Done test",
+    "text": "Each finding names a file, a line and the reason it is out of date, and every file is read."
+   },
+   {
+    "label": "Returns",
+    "text": "report"
+   },
+   {
+    "label": "Decide alone",
+    "text": "The order of the findings and the words of the report."
+   },
+   {
+    "label": "Notes",
+    "text": "The workspace is a small dry repository with one README."
+   }
+  ],
+  "limits": {
+   "max_usd": 100.0,
+   "max_agents": 150,
+   "max_minutes": 480
+  }
+ },
+ "awaiting_thought": false,
+ "doing": {
+  "call": "c2",
+  "seat": "describer",
+  "unit": null,
+  "attempt": 1,
+  "tick": 0,
+  "since": "2026-11-22T19:46:20+00:00",
+  "walk": "3bc3b5ba4e55436ebfe37530aca05d81"
+ },
+ "fired": {
+  "tick": 0,
+  "fire": [],
+  "walked": [
+   "open",
+   "schedule",
+   "thinker",
+   "close"
+  ],
+  "walk": "3bc3b5ba4e55436ebfe37530aca05d81",
+  "triggers": []
+ },
+ "graph": {
+  "nodes": [
+   {
+    "id": "thinker",
+    "name": "thinker",
+    "fired_by": "runtime",
+    "always": false,
+    "after": [],
+    "before": [],
+    "brings": [],
+    "within": [],
+    "queued": false,
+    "seats": [
+     "director"
+    ]
+   },
+   {
+    "id": "worker",
+    "name": "worker",
+    "fired_by": "thinker",
+    "always": false,
+    "after": [],
+    "before": [],
+    "brings": [
+     "grader",
+     "gate"
+    ],
+    "within": [],
+    "queued": true,
+    "seats": [
+     "worker"
+    ]
+   },
+   {
+    "id": "connectors",
+    "name": "connectors",
+    "fired_by": "thinker",
+    "always": false,
+    "after": [],
+    "before": [],
+    "brings": [
+     "grader",
+     "gate"
+    ],
+    "within": [],
+    "queued": true,
+    "seats": []
+   },
+   {
+    "id": "grader",
+    "name": "grader",
+    "fired_by": "runtime",
+    "always": false,
+    "after": [
+     "worker",
+     "connectors"
+    ],
+    "before": [],
+    "brings": [],
+    "within": [],
+    "queued": false,
+    "seats": []
+   },
+   {
+    "id": "gate",
+    "name": "gate",
+    "fired_by": "runtime",
+    "always": false,
+    "after": [
+     "grader"
+    ],
+    "before": [],
+    "brings": [],
+    "within": [
+     "thinker"
+    ],
+    "queued": false,
+    "seats": [
+     "reader"
+    ]
+   },
+   {
+    "id": "describer",
+    "name": "describer",
+    "fired_by": "runtime",
+    "always": true,
+    "after": [],
+    "before": [],
+    "brings": [],
+    "within": [],
+    "queued": false,
+    "seats": [
+     "describer"
+    ]
+   }
+  ],
+  "fires": {
+   "task": [
+    "worker"
+   ],
+   "explore": [
+    "worker"
+   ],
+   "ask": [
+    "console"
+   ],
+   "ideas": [
+    "console"
+   ],
+   "rest": [
+    "rest"
+   ],
+   "reply": [
+    "worker",
+    "connectors"
+   ],
+   "connect": [
+    "connectors"
+   ]
+  },
+  "shapes": {
+   "thinker": [
+    "open",
+    "schedule",
+    "thinker",
+    "close"
+   ],
+   "worker on a unit": [
+    "open",
+    "schedule",
+    "worker",
+    "grader",
+    "gate",
+    "close"
+   ],
+   "worker on an explore": [
+    "open",
+    "schedule",
+    "worker",
+    "close"
+   ],
+   "connectors on an order": [
+    "open",
+    "schedule",
+    "connectors",
+    "close"
+   ],
+   "connectors on an order's unit": [
+    "open",
+    "schedule",
+    "connectors",
+    "grader",
+    "gate",
+    "close"
+   ]
+  },
+  "beat": [
+   {
+    "name": "open",
+    "steps": [
+     "repair",
+     "block",
+     "budget",
+     "release"
+    ]
+   },
+   {
+    "name": "schedule",
+    "steps": [
+     "triage",
+     "pick",
+     "hold"
+    ]
+   },
+   {
+    "name": "step",
+    "steps": []
+   },
+   {
+    "name": "close",
+    "steps": [
+     "block",
+     "describer",
+     "save"
+    ]
+   }
+  ]
+ },
+ "cost_usd": 0.2,
+ "ceilings": {
+  "max_usd": 50.0,
+  "max_ticks": 100,
+  "extra_usd": 0.0,
+  "extra_ticks": 0,
+  "accrued_usd": 0.0,
+  "allowance_usd": 50.0,
+  "active_seconds": 0.0,
+  "director_call_usd": 4.0,
+  "worker_call_usd": 8.0,
+  "reader_call_usd": 3.0,
+  "reader_max_usd": 7.0,
+  "reader_usd": 0.0,
+  "describer_call_usd": 1.0,
+  "describer_max_usd": 5.0,
+  "describer_usd": 0.0,
+  "connectors_usd": 0.0,
+  "counted_usd": 0.2
+ },
+ "prices": {
+  "director": {
+   "input": 5.0,
+   "output": 25.0,
+   "cache_read": 0.5,
+   "cache_creation": 10.0
+  },
+  "worker": {
+   "input": 5.0,
+   "output": 25.0,
+   "cache_read": 0.5,
+   "cache_creation": 10.0
+  },
+  "reader": {
+   "input": 5.0,
+   "output": 25.0,
+   "cache_read": 0.5,
+   "cache_creation": 10.0
+  },
+  "describer": {
+   "input": 5.0,
+   "output": 25.0,
+   "cache_read": 0.5,
+   "cache_creation": 10.0
+  }
+ },
+ "units": [],
+ "moves": [
+  {
+   "id": "m1",
+   "kind": "connect",
+   "line": "connect factory order: Read every file of the workspace and report each note that is out of date, with its file and line.",
+   "cost_usd": 0.2,
+   "outcome": "held",
+   "standing": "The scan of every file is a broad task, so I wrote a report order for the factory. It waits for the operator's approve.",
+   "connector": "factory"
+  }
+ ],
+ "artifacts": {
+  "base": "67c9e54850e64f09ec03b37ef74a5a23aaec4404",
+  "branches": []
+ },
+ "delivered": null,
+ "accepted": null,
+ "landed": null,
+ "questions": [],
+ "thoughts": [],
+ "order": null,
+ "connectors": [
+  {
+   "name": "factory",
+   "does": "The software factory: a service on its own host that runs one large task with many agents. It returns a report, or one branch for one unit."
+  }
+ ],
+ "capabilities": [
+  "request_id",
+  "history",
+  "stream_offsets",
+  "walk",
+  "beat",
+  "files",
+  "connectors"
+ ],
+ "log_bytes": 3098,
+ "transcript_bytes": 0
+}

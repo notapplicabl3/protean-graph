@@ -1,0 +1,15 @@
+{"page": {"id": "ae0c3b2d1f400003", "name": "Thesis notes", "pinned": true, "archived": false, "created": "2026-09-01T08:00:00+00:00", "last": "2026-10-10T10:00:00+00:00", "chats": 1, "state": "idle",
+  "about": "Help me write chapter 2 of my thesis on river flood models.",
+  "instructions": "Help me write chapter 2 of my thesis on river flood models. Keep my terms. Ask Socratic questions, one at a time.",
+  "memory": "Focus: the outline of chapter 2, sections 2.1 to 2.4.\n- Section 2.3 compares the two flood models: [[c8e1a2b3d4f50006#6]]\n",
+  "bounds": {"instructions": 6000, "memory": 12000},
+  "keeper_usd": 0.034,
+  "log": [
+   {"n": 4, "when": "2026-10-18T09:02:10+00:00", "who": "keeper", "kind": "steer", "chat": null, "turn": null, "why": "Added a rule: ask Socratic questions, one at a time.", "cost_usd": 0.013, "changed": ["instructions"], "error": null, "refused": [], "steer": "Answer with Socratic questions. Ask one question at a time and wait for my answer."},
+   {"n": 3, "when": "2026-10-10T10:00:20+00:00", "who": "keeper", "kind": "refresh", "chat": "c8e1a2b3d4f50006", "turn": 8, "why": "Added the sections of the outline and where the two models are compared.", "cost_usd": 0.011, "changed": ["memory"], "error": null, "refused": []},
+   {"n": 2, "when": "2026-09-01T08:00:10+00:00", "who": "keeper", "kind": "start", "chat": null, "turn": null, "why": "Wrote the first instructions from what the aemorph is about.", "cost_usd": 0.01, "changed": ["instructions"], "error": null, "refused": []},
+   {"n": 1, "when": "2026-09-01T08:00:00+00:00", "who": "operator", "kind": "start", "chat": null, "turn": null, "why": null, "cost_usd": null, "changed": ["instructions"], "error": null, "refused": []}
+  ]},
+ "entry": {"n": 4, "when": "2026-10-18T09:02:10+00:00", "who": "keeper", "kind": "steer", "chat": null, "turn": null, "why": "Added a rule: ask Socratic questions, one at a time.", "cost_usd": 0.013, "changed": ["instructions"], "error": null, "refused": [], "steer": "Answer with Socratic questions. Ask one question at a time and wait for my answer.",
+  "before": {"instructions": "Help me write chapter 2 of my thesis on river flood models. Keep my terms.", "memory": null},
+  "after": {"instructions": "Help me write chapter 2 of my thesis on river flood models. Keep my terms. Ask Socratic questions, one at a time.", "memory": null}}}

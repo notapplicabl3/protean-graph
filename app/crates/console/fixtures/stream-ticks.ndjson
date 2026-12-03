@@ -1,0 +1,16 @@
+{"ts": "2026-10-18T09:00:00+00:00", "event": "start", "thought": "dry scenario: think", "mode": "auto"}
+{"ts": "2026-10-18T09:00:01+00:00", "event": "launch", "call": "c1", "seat": "director", "tick": 1, "walk": "w1"}
+{"ts": "2026-10-18T09:00:02+00:00", "event": "call", "call": "c1", "seat": "director", "tick": 1, "walk": "w1", "charge_usd": 0.2}
+{"ts": "2026-10-18T09:00:02+00:00", "event": "ideas", "move": "m1", "tick": 1, "walk": "w1"}
+{"ts": "2026-10-18T09:00:03+00:00", "event": "fired", "tick": 1, "walk": "w1", "fire": [{"node": "console", "move": "m1"}], "walked": ["director", "console", "block", "save"]}
+{"ts": "2026-10-18T09:00:33+00:00", "event": "call", "call": "c2", "seat": "worker", "tick": 2, "walk": "w2", "charge_usd": 0.4}
+{"ts": "2026-10-18T09:00:35+00:00", "event": "explore", "stage": "landed", "move": "m2", "tick": 2, "walk": "w2"}
+{"ts": "2026-10-18T09:00:36+00:00", "event": "fired", "tick": 2, "walk": "w2", "fire": [{"node": "worker", "move": "m2"}], "walked": ["worker", "block", "save"]}
+{"ts": "2026-10-18T09:01:00+00:00", "event": "call", "call": "c3", "seat": "worker", "unit": "u-1", "tick": 3, "walk": "w3", "charge_usd": 0.6}
+{"ts": "2026-10-18T09:01:10+00:00", "event": "call", "call": "c4", "seat": "reader", "unit": "u-1", "tick": 3, "walk": "w3", "charge_usd": 0.1}
+{"ts": "2026-10-18T09:01:11+00:00", "event": "verdict", "unit": "u-1", "verdict": "passed", "tick": 3, "walk": "w3"}
+{"ts": "2026-10-18T09:01:12+00:00", "event": "fired", "tick": 3, "walk": "w3", "fire": [{"node": "worker", "move": "m3", "unit": "u-1"}], "walked": ["worker", "grader", "gate", "ref", "block", "save"]}
+{"ts": "2026-10-18T09:01:30+00:00", "event": "call", "call": "c5", "seat": "director", "tick": 4, "walk": "w4a", "charge_usd": 0.2}
+{"ts": "2026-10-18T09:01:40+00:00", "event": "call", "call": "c6", "seat": "director", "tick": 4, "walk": "w4b", "charge_usd": 0.1}
+{"ts": "2026-10-18T09:01:41+00:00", "event": "question", "id": "q1", "asker": "director", "text": "Should the greeting name the project?", "tick": 4, "walk": "w4b"}
+{"ts": "2026-10-18T09:01:42+00:00", "event": "fired", "tick": 4, "walk": "w4b", "fire": [{"node": "console", "move": "m4"}], "walked": ["director", "console", "block", "describe", "save"]}

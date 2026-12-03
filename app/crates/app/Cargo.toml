@@ -1,0 +1,45 @@
+[package]
+name = "protean-rune"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "The Protean console in Rune: views over the console crate's state."
+
+[lib]
+name = "protean_rune"
+path = "src/lib.rs"
+
+[[bin]]
+name = "protean-rune"
+path = "src/main.rs"
+
+[dependencies]
+console = { path = "../console" }
+rune.workspace = true
+rune-kit.workspace = true
+rune-mac.workspace = true
+rune-notify.workspace = true
+serde_json.workspace = true
+# The PDF pages (`src/viewer/pdf.rs`): CoreGraphics, at the versions that Cargo.lock already
+# holds through Rune. No new package.
+objc2-core-foundation = { version = "=0.3.2", default-features = false, features = ["std", "CFCGTypes", "CFData"] }
+objc2-core-graphics = { version = "=0.3.2", default-features = false, features = ["std", "CGBitmapContext", "CGColorSpace", "CGContext", "CGDataProvider", "CGImage", "CGPDFDocument", "CGPDFPage"] }
+# The Dock badge (`src/dock.rs`) and the menu-bar extra (`src/menu_bar.rs`): AppKit at the
+# versions that Cargo.lock already holds through Rune. No new package.
+objc2 = { version = "=0.6.5", default-features = false, features = ["std"] }
+objc2-foundation = { version = "=0.3.2", default-features = false, features = ["std", "NSString"] }
+objc2-app-kit = { version = "=0.3.2", default-features = false, features = ["std", "objc2-core-foundation", "NSApplication", "NSResponder", "NSDockTile", "NSStatusBar", "NSStatusItem", "NSStatusBarButton", "NSButton", "NSControl", "NSView", "NSMenu", "NSMenuItem"] }
+# Display math (`src/math/mod.rs`): RaTeX 0.1.15, 34 days old on 2026-11-19 (intake of the math
+# spike). `standalone` only: each glyph becomes a path
+# from the KaTeX fonts in `assets/fonts/katex/`. Not `embed-fonts`: it adds a proc-macro and a
+# build script. `ratex-font` and `ratex-font-loader` come in through `ratex-svg` already.
+ratex-parser = "=0.1.15"
+ratex-layout = "=0.1.15"
+ratex-types = "=0.1.15"
+ratex-font = "=0.1.15"
+ratex-font-loader = "=0.1.15"
+ratex-svg = { version = "=0.1.15", features = ["standalone"] }
+# The SVG to pixels, at the versions that Cargo.lock already holds through Rune, as Rune takes
+# them (`default-features = false`). No new package.
+resvg = { version = "=0.45.1", default-features = false }
+usvg = { version = "=0.45.1", default-features = false }

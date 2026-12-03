@@ -1,0 +1,19 @@
+{
+  "ae0c3b2d1f400001": {"threads": [
+    {"id": "c8e1a2b3d4f50001", "title": "Ratio test practice", "title_source": "seat", "created": "2026-10-18T08:40:00+00:00", "last": "2026-10-18T08:55:00+00:00", "turns": 4, "pinned": false, "archived": false, "chat_usd": 0.05, "state": "idle"},
+    {"id": "c8e1a2b3d4f50002", "title": "Radius of convergence", "title_source": "seat", "created": "2026-10-17T20:00:00+00:00", "last": "2026-10-17T20:10:00+00:00", "turns": 2, "pinned": false, "archived": false, "chat_usd": 0.03, "state": "idle"},
+    {"id": "c8e1a2b3d4f50003", "title": "Plan for the final exam", "title_source": "operator", "created": "2026-10-16T18:30:00+00:00", "last": "2026-10-16T19:00:00+00:00", "turns": 6, "pinned": false, "archived": false, "chat_usd": 0.09, "state": "idle"},
+    {"id": "c8e1a2b3d4f50009", "title": "Old quiz review", "title_source": "seat", "created": "2026-10-02T09:50:00+00:00", "last": "2026-10-02T10:00:00+00:00", "turns": 2, "pinned": false, "archived": true, "chat_usd": 0.02, "state": "idle"}
+  ]},
+  "ae0c3b2d1f400002": {"threads": [
+    {"id": "c8e1a2b3d4f50004", "title": "Subjunctive after ojalá", "title_source": "seat", "created": "2026-10-15T17:40:00+00:00", "last": "2026-10-15T18:00:00+00:00", "turns": 4, "pinned": false, "archived": false, "chat_usd": 0.04, "state": "idle"},
+    {"id": "c8e1a2b3d4f50005", "title": "Weekly vocabulary", "title_source": "seat", "created": "2026-10-12T09:20:00+00:00", "last": "2026-10-12T09:30:00+00:00", "turns": 2, "pinned": false, "archived": false, "chat_usd": 0.02, "state": "idle"}
+  ]},
+  "ae0c3b2d1f400003": {"threads": [
+    {"id": "c8e1a2b3d4f50006", "title": "Outline of chapter 2", "title_source": "seat", "created": "2026-10-10T09:00:00+00:00", "last": "2026-10-10T10:00:00+00:00", "turns": 8, "pinned": false, "archived": false, "chat_usd": 0.11, "state": "idle"}
+  ]},
+  "ae0c3b2d1f400004": {"threads": [
+    {"id": "c8e1a2b3d4f50007", "title": "Ideas for a garden app", "title_source": "seat", "created": "2026-09-12T11:30:00+00:00", "last": "2026-09-12T12:00:00+00:00", "turns": 4, "pinned": false, "archived": false, "chat_usd": 0.05, "state": "idle"},
+    {"id": "c8e1a2b3d4f50008", "title": "Pricing questions", "title_source": "seat", "created": "2026-09-10T14:40:00+00:00", "last": "2026-09-10T15:00:00+00:00", "turns": 2, "pinned": false, "archived": false, "chat_usd": 0.02, "state": "idle"}
+  ]}
+}

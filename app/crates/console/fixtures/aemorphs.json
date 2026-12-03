@@ -1,0 +1,8 @@
+{
+  "aemorphs": [
+    {"id": "ae0c3b2d1f400001", "name": "Calculus II", "pinned": false, "archived": false, "created": "2026-10-01T09:00:00+00:00", "last": "2026-10-18T08:55:00+00:00", "chats": 4, "state": "idle"},
+    {"id": "ae0c3b2d1f400002", "name": "Spanish B1", "pinned": false, "archived": false, "created": "2026-09-20T17:00:00+00:00", "last": "2026-10-15T18:00:00+00:00", "chats": 2, "state": "idle"},
+    {"id": "ae0c3b2d1f400003", "name": "Thesis notes", "pinned": true, "archived": false, "created": "2026-09-01T08:00:00+00:00", "last": "2026-10-10T10:00:00+00:00", "chats": 1, "state": "idle"},
+    {"id": "ae0c3b2d1f400004", "name": "Old project ideas", "pinned": false, "archived": true, "created": "2026-08-01T12:00:00+00:00", "last": "2026-09-12T12:00:00+00:00", "chats": 2, "state": "idle"}
+  ]
+}

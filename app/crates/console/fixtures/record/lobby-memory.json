@@ -1,0 +1,41 @@
+{
+  "project": "protean-mac",
+  "sessions": [
+    {
+      "session": "task-20261022T180000",
+      "when": "2026-10-22T18:30:00+00:00",
+      "event": "rest",
+      "thought": "Why do the tick bands drift?",
+      "standing": "The drift is the scroller's re-anchor.",
+      "open": [],
+      "decided": ["Fix the anchor first"]
+    },
+    {
+      "session": "task-20261106T090000",
+      "when": "2026-11-06T09:01:00+00:00",
+      "event": "park",
+      "hold": "question",
+      "thought": "Bound the history pages",
+      "standing": "The page bound waits on the operator's answer.",
+      "open": ["Which bound applies to a transcript page?"],
+      "decided": [],
+      "delivered": null,
+      "tick": 3,
+      "cost_usd": 0.5
+    },
+    {
+      "session": "task-20261107T150000",
+      "when": "2026-11-07T15:42:10+00:00",
+      "event": "close",
+      "hold": null,
+      "thought": "Show the last session on Home",
+      "standing": "Home reads the newest memory line.",
+      "open": ["Check the disclosure at 560pt"],
+      "decided": ["Keep the disclosure open by default"],
+      "delivered": "## Delivered\n\n- The lobby serves `/memory`.\n- Home shows the newest line.\n\n## Open\n\n- The live check.",
+      "tick": 7,
+      "cost_usd": 1.25,
+      "seen": "an unknown key is ignored"
+    }
+  ]
+}

@@ -1,0 +1,14 @@
+{
+  "files": [
+    {"id": "f1", "name": "brief.pdf", "bytes": 482133, "kind": "pdf", "sha256": "6f1c2b0d9e8a7f6e5d4c3b2a1908f7e6d5c4b3a2918f7e6d5c4b3a29180f1e2d", "when": "2026-10-18T09:00:12+00:00"},
+    {"id": "f3", "name": "notes.md", "bytes": 2210, "kind": "text", "sha256": "9f8e7d6c5b4a39281706f5e4d3c2b1a09f8e7d6c5b4a39281706f5e4d3c2b1a0", "when": "2026-10-18T09:03:41+00:00"},
+    {"id": "f5", "name": "survey-2025.pdf", "bytes": 24117248, "kind": "pdf", "sha256": "aa11bb22cc33dd44ee55ff6600778899aa11bb22cc33dd44ee55ff6600778899", "when": "2026-10-18T09:04:30+00:00"},
+    {"id": "f6", "name": "survey-2026.pdf", "bytes": 23592960, "kind": "pdf", "sha256": "bb22cc33dd44ee55ff6600778899aa11bb22cc33dd44ee55ff6600778899aa11", "when": "2026-10-18T09:04:31+00:00"},
+    {"id": "f7", "name": "scan of the site plan.png", "bytes": 22020096, "kind": "image", "sha256": "cc33dd44ee55ff6600778899aa11bb22cc33dd44ee55ff6600778899aa11bb22", "when": "2026-10-18T09:04:33+00:00"},
+    {"id": "f8", "name": "measurements.csv", "bytes": 18874368, "kind": "text", "sha256": "dd44ee55ff6600778899aa11bb22cc33dd44ee55ff6600778899aa11bb22cc33", "when": "2026-10-18T09:04:35+00:00"}
+  ],
+  "bytes": 89089015,
+  "max_files": 20,
+  "max_bytes": 104857600,
+  "file_max_bytes": 25165824
+}

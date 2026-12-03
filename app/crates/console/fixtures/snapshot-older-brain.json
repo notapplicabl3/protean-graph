@@ -1,0 +1,369 @@
+{
+ "task": "task-20261118T055829",
+ "thought": {
+  "thought": "dry scenario: factory",
+  "standing": "The scan of every file is a broad task, so I wrote a report order for the factory. It waits for the operator's approve.",
+  "open": [
+   {
+    "id": "o1",
+    "line": "what the factory's report finds"
+   }
+  ],
+  "decided": []
+ },
+ "workspace": "/tmp/protean-dry-fixture/workspace",
+ "project": "_root",
+ "live": true,
+ "tick": 2,
+ "terminal": null,
+ "stop_reason": "",
+ "paused": false,
+ "mode": "auto",
+ "held": null,
+ "awaiting_thought": false,
+ "doing": {
+  "call": "c4",
+  "seat": "director",
+  "unit": null,
+  "attempt": 1,
+  "tick": 2,
+  "since": "2026-11-18T05:58:50+00:00",
+  "walk": "34d08143f0454daaa55a8d59babdd730"
+ },
+ "fired": {
+  "tick": 2,
+  "fire": [],
+  "walked": [
+   "open",
+   "schedule",
+   "thinker"
+  ],
+  "walk": "34d08143f0454daaa55a8d59babdd730",
+  "triggers": [
+   "order q1"
+  ]
+ },
+ "graph": {
+  "nodes": [
+   {
+    "id": "thinker",
+    "name": "thinker",
+    "fired_by": "runtime",
+    "always": false,
+    "after": [],
+    "before": [],
+    "brings": [],
+    "within": [],
+    "queued": false,
+    "seats": [
+     "director"
+    ]
+   },
+   {
+    "id": "worker",
+    "name": "worker",
+    "fired_by": "thinker",
+    "always": false,
+    "after": [],
+    "before": [],
+    "brings": [
+     "grader",
+     "gate"
+    ],
+    "within": [],
+    "queued": true,
+    "seats": [
+     "worker"
+    ]
+   },
+   {
+    "id": "factory",
+    "name": "factory",
+    "fired_by": "thinker",
+    "always": false,
+    "after": [],
+    "before": [],
+    "brings": [
+     "grader",
+     "gate"
+    ],
+    "within": [],
+    "queued": true,
+    "seats": []
+   },
+   {
+    "id": "grader",
+    "name": "grader",
+    "fired_by": "runtime",
+    "always": false,
+    "after": [
+     "worker",
+     "factory"
+    ],
+    "before": [],
+    "brings": [],
+    "within": [],
+    "queued": false,
+    "seats": []
+   },
+   {
+    "id": "gate",
+    "name": "gate",
+    "fired_by": "runtime",
+    "always": false,
+    "after": [
+     "grader"
+    ],
+    "before": [],
+    "brings": [],
+    "within": [
+     "thinker"
+    ],
+    "queued": false,
+    "seats": [
+     "reader"
+    ]
+   },
+   {
+    "id": "describer",
+    "name": "describer",
+    "fired_by": "runtime",
+    "always": true,
+    "after": [],
+    "before": [],
+    "brings": [],
+    "within": [],
+    "queued": false,
+    "seats": [
+     "describer"
+    ]
+   }
+  ],
+  "fires": {
+   "task": [
+    "worker"
+   ],
+   "explore": [
+    "worker"
+   ],
+   "ask": [
+    "console"
+   ],
+   "ideas": [
+    "console"
+   ],
+   "rest": [
+    "rest"
+   ],
+   "reply": [
+    "worker",
+    "factory"
+   ],
+   "factory": [
+    "factory"
+   ]
+  },
+  "shapes": {
+   "thinker": [
+    "open",
+    "schedule",
+    "thinker",
+    "close"
+   ],
+   "worker on a unit": [
+    "open",
+    "schedule",
+    "worker",
+    "grader",
+    "gate",
+    "close"
+   ],
+   "worker on an explore": [
+    "open",
+    "schedule",
+    "worker",
+    "close"
+   ],
+   "factory on an order": [
+    "open",
+    "schedule",
+    "factory",
+    "close"
+   ],
+   "factory on a fix unit": [
+    "open",
+    "schedule",
+    "factory",
+    "grader",
+    "gate",
+    "close"
+   ]
+  },
+  "beat": [
+   {
+    "name": "open",
+    "steps": [
+     "repair",
+     "block",
+     "budget",
+     "release"
+    ]
+   },
+   {
+    "name": "schedule",
+    "steps": [
+     "triage",
+     "pick",
+     "hold"
+    ]
+   },
+   {
+    "name": "step",
+    "steps": []
+   },
+   {
+    "name": "close",
+    "steps": [
+     "block",
+     "describer",
+     "save"
+    ]
+   }
+  ]
+ },
+ "cost_usd": 2.7,
+ "ceilings": {
+  "max_usd": 50.0,
+  "max_ticks": 100,
+  "extra_usd": 0.0,
+  "extra_ticks": 0,
+  "accrued_usd": 0.011804828711319715,
+  "allowance_usd": 50.01180482871132,
+  "active_seconds": 1.0624345840187743,
+  "director_call_usd": 4.0,
+  "worker_call_usd": 8.0,
+  "reader_call_usd": 3.0,
+  "reader_max_usd": 7.0,
+  "reader_usd": 0.0,
+  "describer_call_usd": 1.0,
+  "describer_max_usd": 5.0,
+  "describer_usd": 0.1,
+  "factory_usd": 2.4,
+  "counted_usd": 0.20000000000000018
+ },
+ "prices": {
+  "director": {
+   "input": 5.0,
+   "output": 25.0,
+   "cache_read": 0.5,
+   "cache_creation": 10.0
+  },
+  "worker": {
+   "input": 5.0,
+   "output": 25.0,
+   "cache_read": 0.5,
+   "cache_creation": 10.0
+  },
+  "reader": {
+   "input": 5.0,
+   "output": 25.0,
+   "cache_read": 0.5,
+   "cache_creation": 10.0
+  },
+  "describer": {
+   "input": 5.0,
+   "output": 25.0,
+   "cache_read": 0.5,
+   "cache_creation": 10.0
+  }
+ },
+ "units": [],
+ "moves": [
+  {
+   "id": "m1",
+   "kind": "factory",
+   "line": "factory order: Read every file of the workspace and report each note that is out of date, with its file and line.",
+   "cost_usd": 0.2,
+   "outcome": "ord-20261117-120000-dry1: work, 2 of 4 units done, 1 question open, $2.40",
+   "order": "ord-20261117-120000-dry1",
+   "returns": "report"
+  }
+ ],
+ "artifacts": {
+  "base": "39eaef3b88d2729f5f30c18fb74ca0167d415bc7",
+  "branches": []
+ },
+ "delivered": {
+  "text": "**Delivered.** The scripted session ran its moves.\n\n**Where.** The dry workspace.\n\n**Unplanned, landed.** None.\n\n**Open.** None.",
+  "created": "2026-11-18T05:58:50+00:00",
+  "tick": 2,
+  "base": "39eaef3b88d2729f5f30c18fb74ca0167d415bc7",
+  "tips": [],
+  "cost_usd": 0.05,
+  "total_usd": 0.1,
+  "cut": false,
+  "seen": {
+   "thoughts": 0,
+   "moves": {
+    "m1": "ord-20261117-120000-dry1: intake, $0.00"
+   },
+   "units": {},
+   "questions": {}
+  }
+ },
+ "accepted": null,
+ "landed": null,
+ "questions": [],
+ "thoughts": [],
+ "order": {
+  "move": "m1",
+  "id": "ord-20261117-120000-dry1",
+  "state": "work",
+  "step": "work",
+  "counts": {
+   "units": {
+    "done": 2,
+    "running": 1,
+    "waiting": 1
+   }
+  },
+  "lanes": [],
+  "spend": {
+   "cost_usd": 2.4,
+   "agents": 5,
+   "minutes": 11.0
+  },
+  "limits": {
+   "max_usd": 100.0,
+   "max_agents": 150,
+   "max_minutes": 480
+  },
+  "questions": [
+   {
+    "id": "q1",
+    "question": "Does the scan cover the tests folder too?",
+    "context": "The charter names every file. The tests folder holds fixtures with old notes on purpose.",
+    "options": [
+     "yes",
+     "no"
+    ],
+    "suggested": "no",
+    "reversible": true,
+    "default": "no",
+    "reply": null
+   }
+  ],
+  "summary": "The order is work. 2 units are done, 1 run, 1 wait on a question, 0 failed. 1 question waits for the driver.",
+  "reachable": true
+ },
+ "capabilities": [
+  "request_id",
+  "history",
+  "stream_offsets",
+  "walk",
+  "beat",
+  "factory"
+ ],
+ "log_bytes": 5831,
+ "transcript_bytes": 0
+}

@@ -1,0 +1,15 @@
+[package]
+name = "console"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "The Protean console client library: the brain root, the endpoints, the models, the session and lobby state, the control rules. No UI."
+
+[dependencies]
+ureq.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+# The pid check (`kill(pid, 0)`) without `unsafe`: exact, at least seven days old on 2026-11-09.
+rustix = { version = "=1.1.6", default-features = false, features = ["std", "process"] }
+# The spreadsheet reader for the document viewer (xlsx, xls, ods): exact, 22 days old on 2026-11-09.
+calamine = { version = "=0.37.0", default-features = false }

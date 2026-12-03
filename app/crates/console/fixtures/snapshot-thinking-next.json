@@ -1,0 +1,185 @@
+{
+  "task": "task-20261018T090000",
+  "thought": {
+    "thought": "dry scenario: think",
+    "standing": "The explore found nothing at the root that clashes with a hello.txt. A task wrote it and the grader passed it.",
+    "open": [
+      {
+        "id": "o1",
+        "line": "where a greeting for a newcomer should live"
+      },
+      {
+        "id": "o2",
+        "line": "whether the greeting names the project"
+      }
+    ],
+    "decided": [
+      {
+        "text": "Keep greetings to one line.",
+        "created": "2026-10-18T09:00:30+00:00",
+        "think": 2
+      }
+    ]
+  },
+  "workspace": "/tmp/protean-dry-fixture/workspace",
+  "project": "_root",
+  "live": true,
+  "tick": 6,
+  "terminal": null,
+  "stop_reason": null,
+  "paused": false,
+  "mode": "auto",
+  "held": null,
+  "awaiting_thought": true,
+  "cost_usd": 2.4,
+  "ceilings": {
+    "max_usd": 25.0,
+    "extra_usd": 0.0,
+    "accrued_usd": 0.8,
+    "allowance_usd": 25.8,
+    "active_seconds": 144.0,
+    "max_ticks": 100,
+    "director_call_usd": 2.0,
+    "worker_call_usd": 4.0,
+    "reader_call_usd": 0.5
+  },
+  "prices": {
+    "director": null,
+    "worker": null,
+    "reader": null
+  },
+  "units": [
+    {
+      "id": "u-1",
+      "intent": "Create hello.txt at the root containing a one-line greeting that says hello.",
+      "summary": "Adds a hello.txt that greets a newcomer.",
+      "status": "failed",
+      "attempts": 2,
+      "needs": [],
+      "integrated": true,
+      "predicates": [
+        {
+          "kind": "file_contains",
+          "args": {
+            "path": "hello.txt",
+            "text": "hello"
+          }
+        },
+        {
+          "kind": "exit_code",
+          "args": {
+            "code": 0
+          }
+        }
+      ]
+    }
+  ],
+  "moves": [
+    {
+      "id": "m1",
+      "kind": "ideas",
+      "line": "three ways to greet a newcomer",
+      "cost_usd": 0.2,
+      "outcome": "proposed",
+      "ideas": [
+        {
+          "id": "i1",
+          "case": "A hello.txt at the root says hello in one line.",
+          "cost": "one explore: one worker call",
+          "serves": "o1"
+        },
+        {
+          "id": "i2",
+          "case": "A greeting section closes the README.",
+          "cost": "one explore: one worker call",
+          "serves": "o1"
+        },
+        {
+          "id": "i3",
+          "case": "No greeting: the README already says what the workspace is.",
+          "cost": "nothing",
+          "serves": "o1"
+        }
+      ]
+    },
+    {
+      "id": "m2",
+      "kind": "explore",
+      "line": "Try i1: draft a one-line greeting for hello.txt",
+      "cost_usd": 0.6,
+      "outcome": "landed",
+      "branch": "explore/task-20261018T090000/1",
+      "brief": "Try i1: draft a one-line greeting for hello.txt at the root in notes/hello-draft.md, commit it, and report whether anything at the root would clash with a hello.txt.",
+      "report": "Drafted the greeting in notes/hello-draft.md. Nothing at the root clashes with a hello.txt: only the README lives there.\nexit_code: 0",
+      "unverified": true
+    },
+    {
+      "id": "m3",
+      "kind": "task",
+      "line": "u-1: Adds a hello.txt that greets a newcomer.",
+      "cost_usd": 0.7,
+      "outcome": "u-1 passed",
+      "branch": "task/task-20261018T090000",
+      "units": [
+        "u-1"
+      ]
+    },
+    {
+      "id": "m4",
+      "kind": "ask",
+      "line": "Should the greeting name the project?",
+      "cost_usd": 0.1,
+      "outcome": "asked",
+      "question": "q1"
+    },
+    {
+      "id": "m5",
+      "kind": "explore",
+      "line": "Read how other tools greet a newcomer.",
+      "cost_usd": 0.3,
+      "outcome": "report landed",
+      "branch": "explore/task-20261018T090000/5",
+      "report": "Most tools greet in one short line.\nSome add the project's name."
+    }
+  ],
+  "questions": [
+    {
+      "id": "q1",
+      "asker": "director",
+      "text": "Should the greeting name the project?",
+      "reason": "question",
+      "created": "2026-10-18T09:02:00+00:00",
+      "status": "open",
+      "answer": null,
+      "actor": null,
+      "disposition": null,
+      "context": {}
+    },
+    {
+      "id": "q2",
+      "asker": "runtime",
+      "text": "",
+      "reason": "no_progress",
+      "created": "2026-10-18T09:04:00+00:00",
+      "status": "open",
+      "answer": null,
+      "actor": null,
+      "disposition": null,
+      "context": {}
+    }
+  ],
+  "thoughts": [
+    {
+      "text": "Go with m1/i1: A hello.txt at the root says hello in one line.",
+      "created": "2026-10-18T09:00:20+00:00",
+      "actor": "console"
+    },
+    {
+      "text": "Keep greetings to one line.",
+      "created": "2026-10-18T09:00:30+00:00",
+      "actor": "console"
+    }
+  ],
+  "log_bytes": 2048,
+  "transcript_bytes": 256
+}

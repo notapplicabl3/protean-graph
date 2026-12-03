@@ -1,0 +1,16 @@
+{"ts": "2026-10-18T09:00:00+00:00", "event": "start", "thought": "dry scenario: think", "workspace": "/tmp/protean-dry-fixture/workspace", "mode": "auto"}
+{"ts": "2026-10-18T09:00:02+00:00", "event": "director", "reply": "ideas", "cost_usd": 0.2, "session_id": "dry-director", "raw": "{}"}
+{"ts": "2026-10-18T09:00:02+00:00", "event": "ideas", "move": "m1", "ideas": [{"id": "i1", "case": "A hello.txt at the root says hello in one line.", "cost": "one explore: one worker call", "serves": "o1"}, {"id": "i2", "case": "A greeting section closes the README.", "cost": "one explore: one worker call", "serves": "o1"}, {"id": "i3", "case": "No greeting: the README already says what the workspace is.", "cost": "nothing", "serves": "o1"}]}
+{"ts": "2026-10-18T09:00:02+00:00", "event": "thought", "move": "m1", "kind": "ideas", "standing": "The workspace holds only a README. Three ways to greet a newcomer are open, and the operator picks one.", "open": [{"id": "o1", "line": "where a greeting for a newcomer should live"}]}
+{"ts": "2026-10-18T09:00:20+00:00", "event": "think", "actor": "console", "live": true, "text": "Go with m1/i1: A hello.txt at the root says hello in one line.", "index": 1, "decide": false}
+{"ts": "2026-10-18T09:00:30+00:00", "event": "think", "actor": "console", "live": true, "text": "Keep greetings to one line.", "index": 2, "decide": true}
+{"ts": "2026-10-18T09:00:31+00:00", "event": "held", "kind": "explore", "thoughts": 2, "move": "m2", "brief": "Try i1: draft a one-line greeting for hello.txt at the root in notes/hello-draft.md."}
+{"ts": "2026-10-18T09:00:32+00:00", "event": "approved", "kind": "explore", "move": "m2", "by": "approve"}
+{"ts": "2026-10-18T09:00:33+00:00", "event": "explore", "stage": "launch", "move": "m2", "branch": "explore/task-20261018T090000/1", "brief": "Try i1: draft a one-line greeting for hello.txt at the root in notes/hello-draft.md."}
+{"ts": "2026-10-18T09:00:34+00:00", "event": "transcript", "seat": "worker", "call": "c2", "unit": null, "move": "m2", "line": "{\"type\": \"system\", \"subtype\": \"init\", \"session_id\": \"dry-worker\"}"}
+{"ts": "2026-10-18T09:00:35+00:00", "event": "explore", "stage": "landed", "move": "m2", "branch": "explore/task-20261018T090000/1", "commit": "9f8e7d6", "changed": ["notes/hello-draft.md"], "exit_code": 0, "cost_usd": 0.4, "report": "Drafted the greeting in notes/hello-draft.md.", "note": null, "unverified": true}
+{"ts": "2026-10-18T09:00:36+00:00", "event": "no_progress", "move": "task", "to_director": "no progress: standing unchanged"}
+{"ts": "2026-10-18T09:00:40+00:00", "event": "returned", "kind": "explore", "move": "m5", "thoughts": 3, "to_director": "The operator thought again while explore m5 was held."}
+{"ts": "2026-10-18T09:00:50+00:00", "event": "rest", "move": "m6"}
+{"ts": "2026-10-18T09:00:51+00:00", "event": "steer", "actor": "console", "live": true, "text": "an old brain's steer", "index": 4}
+{"ts": "2026-10-18T09:00:52+00:00", "event": "done_refused", "unverified": ["u-1"]}

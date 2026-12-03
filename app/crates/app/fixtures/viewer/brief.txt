@@ -1,0 +1,14 @@
+BRIEF — the band check
+
+Goal: find why the second band drifts by half a tick at each seam.
+
+Steps:
+  1. Read state/bands.json at each tick.
+  2. Compare the seam ticks with the clock log.
+  3. Write the cause in one line.
+
+Inputs:
+  bands.json      the band offsets, one row per tick
+  clock.log       the clock's ticks, with the skipped ones marked
+
+Check: the drift is 0.0 after the fix, in all three bands.

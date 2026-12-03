@@ -1,0 +1,11 @@
+{
+  "files": [
+    {"id": "f1", "name": "Thesis proposal.pdf", "bytes": 1284733, "kind": "pdf", "sha256": "3c1f0a9e8d7b6c5a4f3e2d1c0b9a8f7e6d5c4b3a29180f1e2d3c4b5a69788796", "when": "2026-10-02T14:20:31+00:00"},
+    {"id": "f2", "name": "Reading list.md", "bytes": 6214, "kind": "text", "sha256": "7a6b5c4d3e2f10293847566574839201a0b1c2d3e4f5061728394a5b6c7d8e9f", "when": "2026-10-04T09:12:05+00:00"},
+    {"id": "f3", "name": "Committee whiteboard.png", "bytes": 412088, "kind": "image", "sha256": "e9d8c7b6a5f4e3d2c1b0a9f8e7d6c5b4a3f2e1d0c9b8a7f6e5d4c3b2a1f0e9d8", "when": "2026-10-09T16:47:52+00:00"}
+  ],
+  "bytes": 1703035,
+  "max_files": 20,
+  "max_bytes": 104857600,
+  "file_max_bytes": 25165824
+}

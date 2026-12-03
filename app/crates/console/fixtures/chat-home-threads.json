@@ -1,0 +1,16 @@
+{
+  "threads": [
+    {"id": "c4a1d0e9b8f70001", "title": "Compare two sorting methods", "title_source": "seat", "created": "2026-10-18T08:58:10+00:00", "last": "2026-10-18T08:58:40+00:00", "turns": 2, "pinned": false, "archived": false, "chat_usd": 0.04, "state": "idle"},
+    {"id": "c4a1d0e9b8f70002", "title": "Fourier series check", "title_source": "seat", "created": "2026-10-18T08:42:10+00:00", "last": "2026-10-18T08:42:31+00:00", "turns": 2, "pinned": false, "archived": false, "chat_usd": 0.06, "state": "idle"},
+    {"id": "c4a1d0e9b8f70003", "title": "Explain the proof of lemma 2", "title_source": "seat", "created": "2026-10-18T07:10:00+00:00", "last": "2026-10-18T07:15:20+00:00", "turns": 4, "pinned": false, "archived": false, "chat_usd": 0.09, "state": "idle"},
+    {"id": "c4a1d0e9b8f70004", "title": "Summarize the lecture notes", "title_source": "seat", "created": "2026-10-17T18:20:00+00:00", "last": "2026-10-17T18:31:00+00:00", "turns": 2, "pinned": false, "archived": false, "chat_usd": 0.05, "state": "idle"},
+    {"id": "c4a1d0e9b8f70005", "title": "Convert the units table", "title_source": "seat", "created": "2026-10-14T16:02:00+00:00", "last": "2026-10-14T16:20:00+00:00", "turns": 2, "pinned": false, "archived": false, "chat_usd": 0.07, "state": "idle"},
+    {"id": "c4a1d0e9b8f70006", "title": "Name ideas for a study app", "title_source": "operator", "created": "2026-10-13T12:00:00+00:00", "last": "2026-10-13T12:09:00+00:00", "turns": 6, "pinned": false, "archived": false, "chat_usd": 0.12, "state": "idle"},
+    {"id": "c4a1d0e9b8f70007", "title": "Plan the week", "title_source": "seat", "created": "2026-10-12T08:00:00+00:00", "last": "2026-10-12T08:14:00+00:00", "turns": 4, "pinned": true, "archived": false, "chat_usd": 0.08, "state": "idle"},
+    {"id": "c4a1d0e9b8f70008", "title": "Old budget question", "title_source": "first_line", "created": "2026-10-02T11:00:00+00:00", "last": "2026-10-02T11:02:00+00:00", "turns": 2, "pinned": false, "archived": true, "chat_usd": 0.04, "state": "idle"},
+    {"id": "c4a1d0e9b8f70009", "title": "Rename the data folders", "title_source": "seat", "created": "2026-09-28T10:00:00+00:00", "last": "2026-09-28T10:05:00+00:00", "turns": 4, "pinned": false, "archived": true, "chat_usd": 0.09, "state": "idle"},
+    {"id": "c4a1d0e9b8f7000a", "title": "Draft a cover letter", "title_source": "seat", "created": "2026-09-20T15:00:00+00:00", "last": "2026-09-20T15:22:00+00:00", "turns": 6, "pinned": false, "archived": true, "chat_usd": 0.15, "state": "idle"},
+    {"id": "c4a1d0e9b8f7000b", "title": "Plan a trip to the coast", "title_source": "seat", "created": "2026-09-01T09:00:00+00:00", "last": "2026-09-01T09:30:00+00:00", "turns": 2, "pinned": false, "archived": true, "chat_usd": 0.03, "state": "idle"}
+  ],
+  "chat_max_usd": 25
+}

@@ -1,0 +1,381 @@
+{
+ "task": "task-20261122T194619",
+ "thought": {
+  "thought": "dry scenario: factory",
+  "standing": "The factory shipped its report: one note in the README is out of date. The report is on its own branch, and nobody checked it yet.",
+  "open": [],
+  "decided": []
+ },
+ "workspace": "/tmp/protean-dry-fixture/workspace",
+ "project": "_root",
+ "live": true,
+ "tick": 5,
+ "terminal": null,
+ "stop_reason": "",
+ "paused": false,
+ "mode": "auto",
+ "held": null,
+ "awaiting_thought": true,
+ "doing": {
+  "call": "c9",
+  "seat": "describer",
+  "unit": null,
+  "attempt": 1,
+  "tick": 5,
+  "since": "2026-11-22T19:46:27+00:00",
+  "walk": "ef73b06b19a54289b51edfe345926e91"
+ },
+ "fired": {
+  "tick": 5,
+  "fire": [
+   {
+    "node": "rest",
+    "move": "m3",
+    "unit": null
+   }
+  ],
+  "walked": [
+   "open",
+   "schedule",
+   "thinker",
+   "close"
+  ],
+  "walk": "ef73b06b19a54289b51edfe345926e91",
+  "triggers": [
+   "order m1"
+  ]
+ },
+ "graph": {
+  "nodes": [
+   {
+    "id": "thinker",
+    "name": "thinker",
+    "fired_by": "runtime",
+    "always": false,
+    "after": [],
+    "before": [],
+    "brings": [],
+    "within": [],
+    "queued": false,
+    "seats": [
+     "director"
+    ]
+   },
+   {
+    "id": "worker",
+    "name": "worker",
+    "fired_by": "thinker",
+    "always": false,
+    "after": [],
+    "before": [],
+    "brings": [
+     "grader",
+     "gate"
+    ],
+    "within": [],
+    "queued": true,
+    "seats": [
+     "worker"
+    ]
+   },
+   {
+    "id": "connectors",
+    "name": "connectors",
+    "fired_by": "thinker",
+    "always": false,
+    "after": [],
+    "before": [],
+    "brings": [
+     "grader",
+     "gate"
+    ],
+    "within": [],
+    "queued": true,
+    "seats": []
+   },
+   {
+    "id": "grader",
+    "name": "grader",
+    "fired_by": "runtime",
+    "always": false,
+    "after": [
+     "worker",
+     "connectors"
+    ],
+    "before": [],
+    "brings": [],
+    "within": [],
+    "queued": false,
+    "seats": []
+   },
+   {
+    "id": "gate",
+    "name": "gate",
+    "fired_by": "runtime",
+    "always": false,
+    "after": [
+     "grader"
+    ],
+    "before": [],
+    "brings": [],
+    "within": [
+     "thinker"
+    ],
+    "queued": false,
+    "seats": [
+     "reader"
+    ]
+   },
+   {
+    "id": "describer",
+    "name": "describer",
+    "fired_by": "runtime",
+    "always": true,
+    "after": [],
+    "before": [],
+    "brings": [],
+    "within": [],
+    "queued": false,
+    "seats": [
+     "describer"
+    ]
+   }
+  ],
+  "fires": {
+   "task": [
+    "worker"
+   ],
+   "explore": [
+    "worker"
+   ],
+   "ask": [
+    "console"
+   ],
+   "ideas": [
+    "console"
+   ],
+   "rest": [
+    "rest"
+   ],
+   "reply": [
+    "worker",
+    "connectors"
+   ],
+   "connect": [
+    "connectors"
+   ]
+  },
+  "shapes": {
+   "thinker": [
+    "open",
+    "schedule",
+    "thinker",
+    "close"
+   ],
+   "worker on a unit": [
+    "open",
+    "schedule",
+    "worker",
+    "grader",
+    "gate",
+    "close"
+   ],
+   "worker on an explore": [
+    "open",
+    "schedule",
+    "worker",
+    "close"
+   ],
+   "connectors on an order": [
+    "open",
+    "schedule",
+    "connectors",
+    "close"
+   ],
+   "connectors on an order's unit": [
+    "open",
+    "schedule",
+    "connectors",
+    "grader",
+    "gate",
+    "close"
+   ]
+  },
+  "beat": [
+   {
+    "name": "open",
+    "steps": [
+     "repair",
+     "block",
+     "budget",
+     "release"
+    ]
+   },
+   {
+    "name": "schedule",
+    "steps": [
+     "triage",
+     "pick",
+     "hold"
+    ]
+   },
+   {
+    "name": "step",
+    "steps": []
+   },
+   {
+    "name": "close",
+    "steps": [
+     "block",
+     "describer",
+     "save"
+    ]
+   }
+  ]
+ },
+ "cost_usd": 5.3999999999999995,
+ "ceilings": {
+  "max_usd": 50.0,
+  "max_ticks": 100,
+  "extra_usd": 0.0,
+  "extra_ticks": 0,
+  "accrued_usd": 0.024436472687456343,
+  "allowance_usd": 50.024436472687455,
+  "active_seconds": 2.199282541871071,
+  "director_call_usd": 4.0,
+  "worker_call_usd": 8.0,
+  "reader_call_usd": 3.0,
+  "reader_max_usd": 7.0,
+  "reader_usd": 0.0,
+  "describer_call_usd": 1.0,
+  "describer_max_usd": 5.0,
+  "describer_usd": 0.25,
+  "connectors_usd": 4.75,
+  "counted_usd": 0.39999999999999947
+ },
+ "prices": {
+  "director": {
+   "input": 5.0,
+   "output": 25.0,
+   "cache_read": 0.5,
+   "cache_creation": 10.0
+  },
+  "worker": {
+   "input": 5.0,
+   "output": 25.0,
+   "cache_read": 0.5,
+   "cache_creation": 10.0
+  },
+  "reader": {
+   "input": 5.0,
+   "output": 25.0,
+   "cache_read": 0.5,
+   "cache_creation": 10.0
+  },
+  "describer": {
+   "input": 5.0,
+   "output": 25.0,
+   "cache_read": 0.5,
+   "cache_creation": 10.0
+  }
+ },
+ "units": [],
+ "moves": [
+  {
+   "id": "m1",
+   "kind": "connect",
+   "line": "connect factory order: Read every file of the workspace and report each note that is out of date, with its file and line.",
+   "cost_usd": 0.2,
+   "outcome": "ord-20261117-120000-dry1: shipped",
+   "standing": "The scan of every file is a broad task, so I wrote a report order for the factory. It waits for the operator's approve.",
+   "branch": "order/task-20261122T194619/1",
+   "report": "# Report of order ord-20261117-120000-dry1\n\nOne finding, confirmed.\n\n1. README.md, line 1: the title names a dry workspace that the project no longer has.\n",
+   "unverified": true,
+   "connector": "factory",
+   "order": "ord-20261117-120000-dry1",
+   "answers": [
+    {
+     "question": "q1",
+     "text": "No. Leave the tests folder out of the scan.",
+     "why": "The thought asks about the notes of the project, not about its tests."
+    }
+   ]
+  },
+  {
+   "id": "m2",
+   "kind": "reply",
+   "line": "reply q1: No. Leave the tests folder out of the scan.",
+   "cost_usd": 0.1,
+   "outcome": "replied",
+   "standing": "The factory asked whether the scan covers the tests folder. I said no, because the thought is about the notes.",
+   "question": "q1",
+   "answer": "No. Leave the tests folder out of the scan."
+  },
+  {
+   "id": "m3",
+   "kind": "rest",
+   "line": "rest",
+   "cost_usd": 0.1,
+   "outcome": "rested",
+   "standing": "The factory shipped its report: one note in the README is out of date. The report is on its own branch, and nobody checked it yet."
+  }
+ ],
+ "artifacts": {
+  "base": "67c9e54850e64f09ec03b37ef74a5a23aaec4404",
+  "branches": [
+   {
+    "branch": "order/task-20261122T194619/1",
+    "tip": "d35295431150614741cfce2bdbb7d21b5d10960f",
+    "paths": [
+     "factory-report.md"
+    ]
+   }
+  ]
+ },
+ "delivered": {
+  "text": "**Delivered.** The scripted session ran its moves.\n\n**Where.** The dry workspace.\n\n**Unplanned, landed.** None.\n\n**Open.** None.",
+  "created": "2026-11-22T19:46:26+00:00",
+  "tick": 5,
+  "base": "67c9e54850e64f09ec03b37ef74a5a23aaec4404",
+  "tips": [
+   {
+    "branch": "order/task-20261122T194619/1",
+    "tip": "d35295431150614741cfce2bdbb7d21b5d10960f"
+   }
+  ],
+  "cost_usd": 0.05,
+  "total_usd": 0.25,
+  "cut": false,
+  "seen": {
+   "thoughts": 0,
+   "moves": {
+    "m1": "ord-20261117-120000-dry1: shipped",
+    "m2": "replied"
+   },
+   "units": {},
+   "questions": {}
+  }
+ },
+ "accepted": null,
+ "landed": null,
+ "questions": [],
+ "thoughts": [],
+ "order": null,
+ "connectors": [
+  {
+   "name": "factory",
+   "does": "The software factory: a service on its own host that runs one large task with many agents. It returns a report, or one branch for one unit."
+  }
+ ],
+ "capabilities": [
+  "request_id",
+  "history",
+  "stream_offsets",
+  "walk",
+  "beat",
+  "files",
+  "connectors"
+ ],
+ "log_bytes": 13073,
+ "transcript_bytes": 0
+}

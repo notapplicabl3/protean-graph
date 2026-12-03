@@ -1,0 +1,82 @@
+{
+  "task": "task-20261018T090000",
+  "thought": {
+    "thought": "Greet a newcomer to the workspace. The brief is attached.",
+    "standing": "A task wrote `hello.txt` and the grader passed **u-1**. One choice is open: should the greeting name the project?",
+    "open": [
+      {"id": "o2", "line": "whether the greeting names the project"}
+    ],
+    "decided": [],
+    "files": ["f1"]
+  },
+  "workspace": "/tmp/protean-dry-fixture/workspace",
+  "project": "_root",
+  "live": true,
+  "tick": 4,
+  "terminal": null,
+  "stop_reason": null,
+  "paused": false,
+  "mode": "auto",
+  "held": null,
+  "awaiting_thought": false,
+  "doing": null,
+  "cost_usd": 1.6,
+  "ceilings": {"max_usd": 50.0, "max_ticks": 100, "extra_usd": 0.0, "extra_ticks": 0, "accrued_usd": 0.0, "allowance_usd": 50.0, "counted_usd": 1.6},
+  "units": [
+    {"id": "u-1", "intent": "Add hello.txt at the root with a one-line greeting.", "summary": "Adds a hello.txt that greets a newcomer.", "status": "passed", "attempts": 1, "needs": [], "integrated": true, "predicates": [{"kind": "file_exists", "args": {"path": "hello.txt"}}]}
+  ],
+  "moves": [
+    {
+      "id": "m1",
+      "kind": "ideas",
+      "line": "three ways to greet a newcomer",
+      "cost_usd": 0.2,
+      "outcome": "proposed",
+      "standing": "The workspace holds only a README. Three ways to greet a newcomer are open.",
+      "ideas": [
+        {"id": "i1", "case": "A hello.txt at the root says hello in one line.", "cost": "one explore: one worker call", "serves": "o1"},
+        {"id": "i2", "case": "A greeting section closes the README.", "cost": "one explore: one worker call", "serves": "o1"}
+      ]
+    },
+    {
+      "id": "m2",
+      "kind": "explore",
+      "line": "Try i1: draft a one-line greeting for hello.txt",
+      "cost_usd": 0.6,
+      "outcome": "landed",
+      "standing": "The explore drafted the greeting. Nothing at the root clashes with it:\n\n- only the README lives at the root\n- `notes/hello-draft.md` holds the draft\n\nThe draft is one line:\n\n```sh\necho \"Hello, newcomer. This workspace greets you.\" > hello.txt\n```\n\nA task can write it next.",
+      "branch": "explore/task-20261018T090000/1",
+      "brief": "Try i1: draft a one-line greeting for hello.txt at the root in notes/hello-draft.md.",
+      "report": "Drafted the greeting in notes/hello-draft.md.\nexit_code: 0",
+      "unverified": true
+    },
+    {
+      "id": "m3",
+      "kind": "task",
+      "line": "u-1: Adds a hello.txt that greets a newcomer.",
+      "cost_usd": 0.7,
+      "outcome": "u-1 passed",
+      "standing": "A task wrote `hello.txt`, and the grader passed **u-1**.",
+      "branch": "task/task-20261018T090000",
+      "units": ["u-1"]
+    },
+    {
+      "id": "m4",
+      "kind": "ask",
+      "line": "Should the greeting name the project?",
+      "cost_usd": 0.1,
+      "outcome": "asked",
+      "standing": "A task wrote `hello.txt` and the grader passed **u-1**. One choice is open: should the greeting name the project?",
+      "question": "q1"
+    }
+  ],
+  "questions": [
+    {"id": "q1", "asker": "director", "text": "Should the greeting name the project?", "reason": "question", "created": "2026-10-18T09:02:00+00:00", "status": "open", "answer": null, "actor": null, "disposition": null, "context": {}}
+  ],
+  "thoughts": [
+    {"text": "Go with m1/i1: A hello.txt at the root says hello in one line.", "created": "2026-10-18T09:00:20+00:00", "actor": "console"}
+  ],
+  "capabilities": ["request_id", "history", "stream_offsets", "walk", "beat", "files"],
+  "log_bytes": 0,
+  "transcript_bytes": 0
+}

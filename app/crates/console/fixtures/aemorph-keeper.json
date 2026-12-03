@@ -1,0 +1,14 @@
+{"id": "ae0c3b2d1f400001", "name": "Calculus II", "pinned": false, "archived": false, "created": "2026-10-01T09:00:00+00:00", "last": "2026-10-18T08:55:00+00:00", "chats": 4, "state": "idle",
+ "about": "Help me with Calculus II: series, convergence tests and power series.",
+ "instructions": "Help me with Calculus II: series, convergence tests and power series.\nGive a short worked example first, then the rule.",
+ "memory": "Focus: power series before the final exam on Friday.\n- n!/n^n converges by the ratio test: [[c8e1a2b3d4f50001#2]]\n- 2^n/n^2 diverges, as in homework 6: [[c8e1a2b3d4f50001#4]]\n- The radius of x^n/n is 1: [[c8e1a2b3d4f50002#2]]\n",
+ "bounds": {"instructions": 6000, "memory": 12000},
+ "keeper_usd": 0.038,
+ "log": [
+  {"n": 6, "when": "2026-10-18T08:55:20+00:00", "who": "keeper", "kind": "refresh", "chat": "c8e1a2b3d4f50001", "turn": 4, "why": "Added the divergent series 2^n/n^2 and the day of the exam.", "cost_usd": 0.012, "changed": ["memory"], "error": null, "refused": []},
+  {"n": 5, "when": "2026-10-18T08:40:30+00:00", "who": "keeper", "kind": "refresh", "chat": "c8e1a2b3d4f50001", "turn": 2, "why": "The memory holds this already.", "cost_usd": 0.008, "changed": [], "error": null, "refused": []},
+  {"n": 4, "when": "2026-10-17T20:10:30+00:00", "who": "keeper", "kind": "refresh", "chat": "c8e1a2b3d4f50002", "turn": 2, "why": null, "cost_usd": 0.009, "changed": [], "error": "shape", "refused": []},
+  {"n": 3, "when": "2026-10-16T19:05:00+00:00", "who": "operator", "kind": "edit", "chat": null, "turn": null, "why": null, "cost_usd": null, "changed": ["memory"], "error": null, "refused": []},
+  {"n": 2, "when": "2026-10-01T09:00:10+00:00", "who": "keeper", "kind": "start", "chat": null, "turn": null, "why": "Wrote the first instructions from what the aemorph is about.", "cost_usd": 0.009, "changed": ["instructions"], "error": null, "refused": []},
+  {"n": 1, "when": "2026-10-01T09:00:00+00:00", "who": "operator", "kind": "start", "chat": null, "turn": null, "why": null, "cost_usd": null, "changed": ["instructions"], "error": null, "refused": []}
+ ]}

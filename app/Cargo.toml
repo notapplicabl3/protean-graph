@@ -1,0 +1,26 @@
+[workspace]
+resolver = "3"
+members = ["crates/console", "crates/app"]
+
+[workspace.package]
+version = "0.0.1"
+edition = "2024"
+license = "MIT"
+
+[workspace.dependencies]
+# Rune is pre-release: one dev revision, bumped deliberately.
+# The source is a fork, `notapplicabl3/rune`, branch `protean-inline-box`: upstream `anomalyco/rune` at
+# a5e45a4e4b0c20c1692842ced919e01df71f0618 plus three commits (the inline box that sets a formula in a line of
+# text, the paragraph's accessible name with each formula's source, and two formulas in one word) and one commit
+# that removes the workflow files of upstream. No file of a crate differs from the three commits.
+# `native-file-dialog`: the Open and folder dialogs; it takes rfd (intake 2026-11-09).
+rune = { git = "https://github.com/notapplicabl3/rune", rev = "a1a6777be01247a599a413dc878a0085345983cf", features = ["native-file-dialog"] }
+# `markdown`: the kit's Markdown for the document viewer; it takes pulldown-cmark (intake 2026-11-09).
+rune-kit = { git = "https://github.com/notapplicabl3/rune", rev = "a1a6777be01247a599a413dc878a0085345983cf", features = ["markdown"] }
+rune-mac = { git = "https://github.com/notapplicabl3/rune", rev = "a1a6777be01247a599a413dc878a0085345983cf" }
+# System notifications; already in Cargo.lock through rune-mac, so no new package.
+rune-notify = { git = "https://github.com/notapplicabl3/rune", rev = "a1a6777be01247a599a413dc878a0085345983cf" }
+# crates.io, exact and at least seven days old on 2026-11-09.
+ureq = { version = "=3.5.0", default-features = false }
+serde = { version = "=1.0.229", features = ["derive"] }
+serde_json = "=1.0.154"

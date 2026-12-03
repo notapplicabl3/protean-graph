@@ -1,0 +1,11 @@
+{
+  "threads": [
+    {"id": "9a8b7c6d5e4f3a21", "title": "Compare two retry rules", "title_source": "seat", "created": "2026-10-18T09:04:40+00:00", "last": "2026-10-18T09:04:40+00:00", "turns": 1, "pinned": false, "archived": false, "chat_usd": 0.0, "state": "asking"},
+    {"id": "main", "title": "What the first explore found", "title_source": "seat", "created": "2026-10-18T08:52:10+00:00", "last": "2026-10-18T09:04:12+00:00", "turns": 8, "pinned": false, "archived": false, "chat_usd": 0.64, "state": "idle"},
+    {"id": "5d4c3b2a1f0e9d81", "title": "Summarize the test log", "title_source": "seat", "created": "2026-10-18T08:50:02+00:00", "last": "2026-10-18T08:51:30+00:00", "turns": 2, "pinned": false, "archived": false, "chat_usd": 0.05, "state": "idle"},
+    {"id": "3e2d1c0b9a8f7e61", "title": "List the slow tests", "title_source": "first_line", "created": "2026-10-18T08:29:40+00:00", "last": "2026-10-18T08:30:10+00:00", "turns": 2, "pinned": false, "archived": false, "chat_usd": 0.5, "state": "failed"},
+    {"id": "7c1e0a9b2d4f6e81", "title": "Draft the release note", "title_source": "operator", "created": "2026-10-15T16:02:00+00:00", "last": "2026-10-15T16:20:00+00:00", "turns": 6, "pinned": true, "archived": false, "chat_usd": 0.21, "state": "idle"},
+    {"id": "2b1a0f9e8d7c6b51", "title": "Old budget question", "title_source": "first_line", "created": "2026-10-14T11:00:00+00:00", "last": "2026-10-14T11:02:00+00:00", "turns": 2, "pinned": false, "archived": true, "chat_usd": 0.04, "state": "idle"},
+    {"id": "0f9e8d7c6b5a4f31", "title": "Rename the data folders", "title_source": "seat", "created": "2026-10-12T10:00:00+00:00", "last": "2026-10-12T10:05:00+00:00", "turns": 4, "pinned": false, "archived": true, "chat_usd": 0.09, "state": "idle"}
+  ]
+}

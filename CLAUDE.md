@@ -29,6 +29,7 @@ PROTEAN is a graph of six nodes around Claude Code: the thinker, the worker, the
 | Change the project registry (which projects a session can start on by name), or how a clone is made at a start | `projects` in `brain/protean/operator.json` (gitignored; the example beside it), `src/protean/operator.py`, `src/protean/beat.py`, `src/protean/cli.py`; contract `docs/console-api.md` § The lobby |
 | Change who the operator is, or what a seat is told about them | `brain/protean/operator.json` (gitignored; a fresh clone runs on the tracked `brain/protean/operator.example.json`), `src/protean/operator.py`, the voice part `brain/protean/voice.md`. The name never lands inline: prompts, strings, docs and tests say "the operator" |
 | Add a dry scenario | `fixtures/protean/`, `src/protean/dry.py` |
+| Change the desktop console app, the client of the lobby and the console | `app/` (a Rust workspace with its own README and Map, `app/CLAUDE.md`) |
 
 Rules:
 

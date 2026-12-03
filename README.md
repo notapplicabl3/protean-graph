@@ -80,6 +80,10 @@ docs/console-api.md  the contract of the console and of the lobby: the snapshot,
 
 **What was cut.** This graph replaced a much larger implementation: a six-node ring with per-node traces and firing grades, a second planning seat, a semantic store and intake, torn-tick replay and receipt reconciliation, think/escalate/delegate machinery, and seventy versioned schemas. Each was bookkeeping around the two steps that matter — plan a unit, verify a unit — and the rewrite landed at under a tenth of the size, with a battery that calls no model.
 
+## `app/`: the console
+
+`app/` is the console app: a native macOS window in Rust, built on Rune, from which the operator pilots a session, starts one, chats with the chat seat and reads an ended one. It is the client of the lobby and of a session's console, and it owns no truth: the brain does. It is a self-contained project with its own README, Map and battery; build and test it from inside `app/`.
+
 ## `graph/`: the earlier generation
 
 `graph/` is the implementation this one replaced, exported from the tag it was retired at: a fixed ring of six nodes named for the brain regions whose jobs they borrow (cortex, thalamus, hippocampus, basal ganglia, anterior cingulate, homeostasis), each a folder holding its contract and its weakenable weights, with a tick loop, torn-tick replay, a kind library for contained subagents, a mailbox and offline learning. It is a self-contained project with its own README, Map and battery; run it from inside `graph/`. The graph at this root kept the two steps that mattered and dropped the rest, and `graph/architecture-logic.md` is where the reasoning behind each part lives.
@@ -91,7 +95,7 @@ docs/console-api.md  the contract of the console and of the lobby: the snapshot,
 | `plans/` | The planning layer: order documents, decision records, the specs and the session handoffs. They hold rulings by name and date, other projects and people. Process records, not code. |
 | `docs/STATE.md` | The state document: what works, what is not proven, and the operator's rulings, by name and date. The planning layer, not the app. |
 | `docs/LOG.md` | The dated entries of the state document, kept apart from the present. The planning layer too. |
-| `docs/guide/`, each connector's `guide.tex` | The operator's guide, built into one PDF with the half of a separate app. It speaks of the installed apps and their folders on the operator's machine. The copied `tests/protean/test_guide.py` skips in a clone with no guide folder. |
+| `docs/guide/`, each connector's `guide.tex` | The operator's guide, built into one PDF with the half of the app. It speaks of the installed apps and their folders on the operator's machine. The copied `tests/protean/test_guide.py` skips in a clone with no guide folder. |
 | `evidence/live-*/`, `evidence/think-*/`, `evidence/README.md` | Every receipt of a real session, and the file that describes them. A session's record is about the operator's own work — the thought, the repository, the names in it — so no receipt from a private session ships, whatever is kept out of git beside it; a session run on a public repository for the purpose may ship one day. The two files under `evidence/captures/` are zero-call CLI receipts that the tests read, not run records. |
 | each connector's `e2e.py`, `reports/` | The end-to-end run of the factory connector needs a checkout of the factory, a separate private service. The reports are receipts of runs on the operator's machine: that end-to-end run and the paid checks of real sessions. The battery covers the connector with a scripted door and a stub door. |
 | `brain/protean/operator.json`, `state/`, `memory/`, `workspaces/` | The operator's profile and runtime state; gitignored in the source too. |
@@ -118,6 +122,6 @@ Built, and proven only against the scripted battery and the dry scenarios:
 - The record contract: request ids, history pages, stream offsets and walk ids.
 - A worker that reaches its dollar cap or its wall, a thinker's `Bash` call refused, and the thinker's fallback rule in a paid session.
 
-The battery holds over 1,500 tests and calls no model; in this mirror, a test that reads a withheld file skips. A desktop console app, written in Rust, is the client of the lobby and of a session's console; it lives in a separate repository that this mirror does not hold.
+The battery holds over 1,500 tests and calls no model; in this mirror, a test that reads a withheld file skips. A desktop console app, written in Rust, is the client of the lobby and of a session's console; its source is under `app/`.
 
 This mirror is re-exported by hand and lags the working repository. **Last updated: 2026-12-03.**

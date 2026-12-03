@@ -1,0 +1,8 @@
+{
+  "threads": [
+    {"id": "a7e0c3b2d1f40001", "title": "Which point is the hardest", "title_source": "seat", "created": "2026-10-18T08:50:00+00:00", "last": "2026-10-18T08:51:40+00:00", "turns": 4, "pinned": false, "archived": false, "chat_usd": 0.03, "state": "idle"},
+    {"id": "a7e0c3b2d1f40002", "title": "Terms to look up", "title_source": "seat", "created": "2026-10-18T08:40:00+00:00", "last": "2026-10-18T08:40:30+00:00", "turns": 2, "pinned": false, "archived": false, "chat_usd": 0.02, "state": "idle"},
+    {"id": "a7e0c3b2d1f40003", "title": "Check the first summary", "title_source": "operator", "created": "2026-10-17T18:35:00+00:00", "last": "2026-10-17T18:36:00+00:00", "turns": 2, "pinned": false, "archived": true, "chat_usd": 0.02, "state": "idle"}
+  ],
+  "chat_max_usd": 10
+}
